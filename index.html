@@ -175,7 +175,7 @@ async function adminHtml(owner){
     <div class="row"><input id="c_name" placeholder="اسم صاحب الكود"><input id="c_val" placeholder="اكتب الكود بنفسك"><select id="c_type"><option value="teacher">كود أستاذ</option><option value="student">كود طالب</option></select><button class="btn pri" onclick="addCode()">إضافة</button></div>
     <div id="c_msg"></div>
     <h3>الكودات الحالية (${codes.length})</h3>
-    ${codes.map(c=>`<div class="member"><div class="grow">${c.value.name?`<b>${esc(c.value.name)}</b> — `:""}<b dir="ltr">${esc(c.key.slice(5))}</b> <span class="tag">${c.value.type==="teacher"?"أستاذ":"طالب"}</span> <span class="mut">${c.value.used?"مستخدم":"غير مستخدم"}</span></div><button class="btn bad" onclick="delCode('${esc(c.key.slice(5))}')">حذف الكود</button></div>`).join("")||'<div class="mut">لا توجد كودات.</div>'}
+    ${codes.map(c=>`<div class="member"><div class="grow">${c.value.name?`<b>${esc(c.value.name)}</b> — `:""}<b dir="ltr">${esc(c.key.slice(5))}</b> <span class="tag">${c.value.type==="teacher"?"أستاذ":"طالب"}</span> <span class="mut">${c.value.used?"مستخدم":"غير مستخدم"}</span>${c.value.blocked?' <span class="tag bad">محظور</span>':""}</div>${owner?`${c.value.blocked?`<button class="btn" onclick="unblockCode('${esc(c.key.slice(5))}')">إلغاء الحظر</button>`:""}<button class="btn bad" onclick="delCode('${esc(c.key.slice(5))}')">حذف الكود</button>`:""}</div>`).join("")||'<div class="mut">لا توجد كودات.</div>'}
   </div>
 
   <div class="card"><h2>الصلاحيات</h2>
@@ -210,7 +210,7 @@ async function addCode(){
   if(await kvGet("code:"+v)) return toast($("#c_msg"),"الكود موجود مسبقًا","bad");
   await kvSet("code:"+v,{type:$("#c_type").value,used:false,name:$("#c_name").value.trim().replace(/\s+/g," ")}); render();
 }
-async function delCode(c){ if(!confirm("حذف الكود؟"))return; await kvDel("code:"+c); render(); }
+async function delCode(c){ if(!isOwner())return; if(!confirm("حذف الكود نهائيًا؟"))return; await kvDel("code:"+c); render(); }
 async function addPerm(){
   const k=$("#p_key").value.trim(); if(!k)return;
   await kvSet("perm:"+k,{label:$("#p_label").value.trim()}); render();
@@ -220,10 +220,16 @@ async function togglePerm(code,p,on){
   const t=await kvGet("teacher:"+code); if(!t)return;
   const s=new Set(t.perms||[]); on?s.add(p):s.delete(p); t.perms=[...s]; await kvSet("teacher:"+code,t);
 }
-async function kick(code){ if(!confirm("طرد هذا الأستاذ؟"))return; await kvDel("teacher:"+code); await kvDel("code:"+code); render(); }
+async function kick(code){
+  if(!isOwner())return; if(!confirm("طرد هذا الأستاذ؟ يبقى كوده محفوظًا لكنه يصبح محظورًا."))return;
+  await kvDel("teacher:"+code);
+  const c=await kvGet("code:"+code); if(c){ c.blocked=true; c.used=false; await kvSet("code:"+code,c); }
+  render();
+}
+async function unblockCode(code){ if(!isOwner())return; const c=await kvGet("code:"+code); if(c){ delete c.blocked; await kvSet("code:"+code,c); } render(); }
 async function delStudent(code){
   if(!confirm("حذف الطالب وبياناته؟"))return;
-  await kvDel("student:"+code); await kvDel("code:"+code);
+  await kvDel("student:"+code); { const c=await kvGet("code:"+code); if(c){ c.used=false; await kvSet("code:"+code,c); } }
   for(const pre of ["att:","exc:"]) for(const a of await kvList(pre)) if(a.key.endsWith(":"+code)) await kvDel(a.key);
   render();
 }
@@ -252,6 +258,7 @@ async function teacherLogin(){
   const name=$("#t_name").value.trim(), code=$("#t_code").value.trim();
   const c=await kvGet("code:"+code);
   if(!name||!c||c.type!=="teacher") return toast($("#t_msg"),"كود غير صحيح","bad");
+  if(c.blocked) return toast($("#t_msg"),"هذا الكود محظور","bad");
   if(c.name && c.name!==name.replace(/\s+/g," ")) return toast($("#t_msg"),"الاسم لا يطابق الاسم المسجّل لهذا الكود","bad");
   let t=await kvGet("teacher:"+code);
   if(t && t.name!==name) return toast($("#t_msg"),"هذا الكود مسجّل باسم آخر","bad");
@@ -294,6 +301,7 @@ async function studentLogin(){
   if(name.split(" ").length<3) return toast($("#s_msg"),"اكتب الاسم الثلاثي كاملًا","bad");
   const c=await kvGet("code:"+code);
   if(!c||c.type!=="student") return toast($("#s_msg"),"كود غير صحيح","bad");
+  if(c.blocked) return toast($("#s_msg"),"هذا الكود محظور","bad");
   if(c.name && c.name!==name) return toast($("#s_msg"),"الاسم لا يطابق الاسم المسجّل لهذا الكود","bad");
   let s=await kvGet("student:"+code);
   if(s && s.name!==name) return toast($("#s_msg"),"هذا الكود مسجّل باسم آخر","bad");
