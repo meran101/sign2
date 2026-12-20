@@ -153,14 +153,17 @@ async function pgOwner(box){
       <button class="btn pri" onclick="ownerLogin()">دخول</button><div id="o_msg"></div></div>`;
     return;
   }
+  box.innerHTML = await adminHtml(true);
+}
+async function adminHtml(owner){
   const prof = (await kvGet("owner:profile"))||{name:sess.name,photo:""};
   const codes = await kvList("code:"), perms = await kvList("perm:"), teachers = await kvList("teacher:");
   const students = await kvList("student:");
-  box.innerHTML=`
-  <div class="card"><h2>البروفايل</h2>
+  return `
+  ${owner?`<div class="card"><h2>البروفايل</h2>
     <div class="member"><img src="${prof.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(prof.name)}</b><div class="mut">الأونر — تحكم كامل</div></div></div>
     <div class="row"><input type="file" id="o_photo" accept="image/*"><button class="btn" onclick="ownerPhoto()">تغيير الصورة</button></div>
-  </div>
+  </div>`:""}
 
   <div class="card"><h2>إنشاء الكودات</h2>
     <div class="row"><input id="c_val" placeholder="اكتب الكود بنفسك"><select id="c_type"><option value="teacher">كود أستاذ</option><option value="student">كود طالب</option></select><button class="btn pri" onclick="addCode()">إضافة</button></div>
@@ -176,7 +179,7 @@ async function pgOwner(box){
   </div>
 
   <div class="card"><h2>الأساتذة وصلاحياتهم (${teachers.length})</h2>
-    ${teachers.map(t=>`<div class="member" style="align-items:flex-start"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b> <span class="mut" dir="ltr">${esc(t.value.code)}</span><div>${perms.map(p=>`<label class="chk"><input type="checkbox" ${(t.value.perms||[]).includes(p.key.slice(5))?"checked":""} onchange="togglePerm('${esc(t.value.code)}','${esc(p.key.slice(5))}',this.checked)">${esc(p.key.slice(5))}</label>`).join("")||'<span class="mut">أضف صلاحيات أولًا.</span>'}</div></div><button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button></div>`).join("")||'<div class="mut">لم يسجّل أي أستاذ بعد.</div>'}
+    ${teachers.map(t=>`<div class="member" style="align-items:flex-start"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b> <span class="mut" dir="ltr">${esc(t.value.code)}</span><div>${perms.map(p=>`<label class="chk"><input type="checkbox" ${(t.value.perms||[]).includes(p.key.slice(5))?"checked":""} onchange="togglePerm('${esc(t.value.code)}','${esc(p.key.slice(5))}',this.checked)">${esc(p.key.slice(5))}</label>`).join("")||'<span class="mut">أضف صلاحيات أولًا.</span>'}</div></div>${owner?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي أستاذ بعد.</div>'}
   </div>
 
   <div class="card"><h2>الطلاب (${students.length})</h2>
@@ -235,11 +238,9 @@ async function pgTeachers(box){
     mine=`<div class="card"><h2>بروفايلي</h2><div class="member"><img src="${me.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(me.name)}</b><div>${(me.perms||[]).map(p=>`<span class="tag" dir="ltr">${esc(p)}</span>`).join("")||'<span class="mut">بدون صلاحيات إضافية</span>'}</div></div></div>
     ${can("upload_images")?`<div class="row"><input type="file" id="t_photo" accept="image/*"><button class="btn" onclick="teacherPhoto()">تغيير الصورة</button></div>`:'<div class="mut">ليست لديك صلاحية رفع الصور.</div>'}</div>`;
   }
-  if(isTeacher() && can("edit_subjects")){
-    mine+=`<div class="card"><h2>أسماء المواد</h2>${(await getSubjects()).map((n,i)=>`<div class="row"><input id="sn${i}" value="${esc(n)}"><button class="btn" onclick="renameSubject(${i})">حفظ</button></div>`).join("")}</div>`;
-  }
   box.innerHTML=mine+`<div class="card"><h2>الأساتذة الأعضاء (${teachers.length})</h2>
-    ${teachers.map(t=>`<div class="member"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b></div>${isOwner()?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لا يوجد أساتذة.</div>'}</div>`;
+    ${teachers.map(t=>`<div class="member"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b></div>${isOwner()?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لا يوجد أساتذة.</div>'}</div>`
+  if(isTeacher()) box.innerHTML += await adminHtml(false);
 }
 async function teacherLogin(){
   const name=$("#t_name").value.trim(), code=$("#t_code").value.trim();
