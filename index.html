@@ -98,7 +98,7 @@ let sess = JSON.parse(localStorage.getItem("sess")||"null");
 let page = "owner", subjIdx = null, stream = null, loop = null, modelsReady = false;
 let me = null; // سجل المعلم الحالي
 const isOwner=()=>sess&&sess.role==="owner", isTeacher=()=>sess&&sess.role==="teacher", isStudent=()=>sess&&sess.role==="student", isStaff=()=>isOwner()||isTeacher();
-const BASE_TEACHER_PERMS=["export_pdf","use_camera"]; // يملكها كل أستاذ تلقائيًا
+const BASE_TEACHER_PERMS=Object.keys(KNOWN_PERMS); // يملكها كل أستاذ تلقائيًا
 const can = p=> isOwner() || (isTeacher() && me && (BASE_TEACHER_PERMS.includes(p) || (me.perms||[]).includes(p)));
 function setSess(s){sess=s; if(s) localStorage.setItem("sess",JSON.stringify(s)); else localStorage.removeItem("sess");}
 function toast(el,t,cls){ const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=t; el.prepend(d); setTimeout(()=>d.remove(),6000); }
@@ -234,6 +234,9 @@ async function pgTeachers(box){
   if(isTeacher()){
     mine=`<div class="card"><h2>بروفايلي</h2><div class="member"><img src="${me.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(me.name)}</b><div>${(me.perms||[]).map(p=>`<span class="tag" dir="ltr">${esc(p)}</span>`).join("")||'<span class="mut">بدون صلاحيات إضافية</span>'}</div></div></div>
     ${can("upload_images")?`<div class="row"><input type="file" id="t_photo" accept="image/*"><button class="btn" onclick="teacherPhoto()">تغيير الصورة</button></div>`:'<div class="mut">ليست لديك صلاحية رفع الصور.</div>'}</div>`;
+  }
+  if(isTeacher() && can("edit_subjects")){
+    mine+=`<div class="card"><h2>أسماء المواد</h2>${(await getSubjects()).map((n,i)=>`<div class="row"><input id="sn${i}" value="${esc(n)}"><button class="btn" onclick="renameSubject(${i})">حفظ</button></div>`).join("")}</div>`;
   }
   box.innerHTML=mine+`<div class="card"><h2>الأساتذة الأعضاء (${teachers.length})</h2>
     ${teachers.map(t=>`<div class="member"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b></div>${isOwner()?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لا يوجد أساتذة.</div>'}</div>`;
