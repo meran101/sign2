@@ -104,7 +104,7 @@ const isOwner=()=>sess&&sess.role==="owner", isTeacher=()=>sess&&sess.role==="te
 const BASE_TEACHER_PERMS=Object.keys(KNOWN_PERMS); // يملكها كل أستاذ تلقائيًا
 const can = p=> isOwner() || (isTeacher() && me && (BASE_TEACHER_PERMS.includes(p) || (me.perms||[]).includes(p)));
 function setSess(s){sess=s; if(s) localStorage.setItem("sess",JSON.stringify(s)); else localStorage.removeItem("sess");}
-function toast(el,t,cls){ const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=t; el.prepend(d); setTimeout(()=>d.remove(),6000); }
+function toast(el,t,cls,ttl=6000){ const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=t; el.prepend(d); if(ttl) setTimeout(()=>d.remove(),ttl); }
 function shrink(file,size=220){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const c=document.createElement("canvas");const s=Math.min(1,size/Math.max(i.width,i.height));c.width=i.width*s;c.height=i.height*s;c.getContext("2d").drawImage(i,0,0,c.width,c.height);res(c.toDataURL("image/jpeg",.8));};i.src=r.result;};r.readAsDataURL(file);});}
 function stopCam(){ if(loop){clearInterval(loop);loop=null;} if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} }
 async function loadModels(){
@@ -119,6 +119,7 @@ async function startCam(video){
   stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"}});
   video.srcObject = stream; await video.play();
 }
+const detectAll = v=>faceapi.detectAllFaces(v,new faceapi.TinyFaceDetectorOptions({inputSize:416,scoreThreshold:0.5})).withFaceLandmarks().withFaceDescriptors();
 const detect = v=>faceapi.detectSingleFace(v,new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
 
 /* ================= التنقل ================= */
@@ -341,7 +342,7 @@ async function pgSubjects(box){
   if(EM()) html+=`<div class="card"><div class="row"><input id="sname" value="${esc(subs[subjIdx])}"><button class="btn" onclick="renameHere()">تغيير اسم المادة</button></div></div>`;
   if(camAllowed){
     html+=`<div class="card"><h3>تسجيل الحضور بالوجه</h3><video id="cam" playsinline muted></video>
-      <div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="attendCam()">فتح الكاميرا</button></div><div id="a_msg"></div></div>`;
+      <div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="attendCam()">فتح الكاميرا</button>${isStaff()?`<button class="btn pri" id="gBtn" onclick="groupShot()">📸 صورة جماعية لكل الطلاب</button>`:""}<button class="btn" onclick="render()">إيقاف الكاميرا وتحديث القائمة</button></div><div class="mut">يتعرف الموقع على عدة وجوه في نفس الصورة، وتستمر الكاميرا حتى تضغط إيقاف.</div><div id="a_msg"></div><div id="g_out"></div></div>`;
   }
   if(isStaff()){
     const students=(await kvList("student:")).map(x=>x.value);
@@ -352,11 +353,20 @@ async function pgSubjects(box){
     const edit=can("edit_attendance");
     const ph=s=>s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw=";
     const row=(s,isP)=>`<div class="member"><img src="${ph(s)}"><div class="grow"><b>${esc(s.name)}</b>${isP?`<div class="ok" dir="ltr" style="text-align:right">وقت التسجيل: ${esc(present.get(s.code).time||"—")}</div>`:""}</div>${edit?`<button class="btn" onclick="markManual('${esc(s.code)}',${isP?"false":"true"})">${isP?"اجعله غائبًا":"اجعله حاضرًا"}</button><button class="btn bad" onclick="removeDay('${esc(s.code)}')">🗑 حذف</button>`:""}</div>`;
+    if(edit){
+      const notYet=students.filter(x=>!present.has(x.code));
+      html+=`<div class="card"><h3>تسجيل حضور طالب بنفسي</h3>
+        <div class="row"><select id="pick"><option value="">اختر الطالب...</option>${notYet.map(x=>`<option value="${esc(x.code)}">${esc(x.name)}</option>`).join("")}</select>
+        <button class="btn pri" onclick="markPicked()">تسجيل حضوره الآن</button>
+        <button class="btn" onclick="markAll()">تسجيل حضور الكل</button></div><div class="mut">يُسجَّل الحضور بالوقت الفعلي للضغط.</div></div>`;
+    }
     html+=`<div class="card"><div class="row"><h3 style="flex:1">سجل ${date}</h3>${can("export_pdf")?`<button class="btn pri" onclick="exportPdf()">رفع/تصدير PDF</button>`:""}</div>
       <h3 class="ok">الحاضرون (${P.length})</h3>${P.map(s=>row(s,true)).join("")||'<div class="mut">لا أحد.</div>'}
       <hr class="divider">
       <h3 class="bad">الغائبون (${A.length})</h3>${A.map(s=>row(s,false)).join("")||'<div class="mut">لا أحد.</div>'}
       ${edit&&X.length?`<hr class="divider"><h3 class="mut">المحذوفون من سجل هذا اليوم (${X.length})</h3>${X.map(s=>`<div class="member"><img src="${ph(s)}"><div class="grow"><b>${esc(s.name)}</b></div><button class="btn" onclick="restoreDay('${esc(s.code)}')">استرجاع</button></div>`).join("")}`:""}</div>`;
+    const gp=(await kvList(`gphoto:${subjIdx}:${date}:`)).sort((a,b)=>a.key<b.key?-1:1);
+    if(gp.length) html+=`<div class="card"><h3>الصور الجماعية لهذا اليوم (${gp.length})</h3>${gp.map(g=>`<div style="margin-bottom:12px"><img src="${g.value.url}" style="max-width:100%;border-radius:8px"><div class="mut" dir="ltr" style="text-align:right">${esc(g.value.time)} — ${g.value.count} طالب</div>${edit?`<button class="btn bad" onclick="delGroupPhoto('${esc(g.key)}')">حذف الصورة</button>`:""}</div>`).join("")}</div>`;
     window._rep={subject:subs[subjIdx],date,P:P.map(s=>({n:s.name,t:present.get(s.code).time||"—"})),A:A.map(s=>({n:s.name}))};
   }
   box.innerHTML=html;
@@ -369,18 +379,81 @@ async function attendCam(){
     const students=(await kvList("student:")).map(x=>x.value).filter(s=>s.descriptor);
     const known=students.map(s=>({s,d:new Float32Array(s.descriptor)}));
     const date=isStaff()?(window.curDate||today()):today(); const done=new Set();
+    let busy=false, lastWarn=0;
     loop=setInterval(async()=>{
-      const d=await detect(v); if(!d) return;
-      let best=null,bd=9; for(const k of known){const dist=faceapi.euclideanDistance(d.descriptor,k.d); if(dist<bd){bd=dist;best=k.s;}}
-      if(!best||bd>0.5) return toast(m,"لم يتم التعرف على الوجه","bad");
-      if(isStudent() && best.code!==sess.code) return toast(m,"هذا الوجه لا يطابق حسابك","bad");
-      if(done.has(best.code)) return; done.add(best.code);
-      const key=`att:${subjIdx}:${date}:${best.code}`;
-      await kvDel(key.replace("att:","exc:")); if(!(await kvGet(key))) await kvSet(key,{time:nowT(),by:sess.role});
-      toast(m,"✔ تم تسجيل حضور: "+best.name,"ok");
-      if(isStudent()){ stopCam(); b.textContent="تم التسجيل"; } else render();
-    },1200);
+      if(busy) return; busy=true;
+      try{
+        const faces=await detectAll(v); let unknown=0;
+        for(const f of faces){
+          let best=null,bd=9; for(const k of known){const dist=faceapi.euclideanDistance(f.descriptor,k.d); if(dist<bd){bd=dist;best=k.s;}}
+          if(!best||bd>0.5){ unknown++; continue; }
+          if(isStudent() && best.code!==sess.code){ unknown++; continue; }
+          if(done.has(best.code)) continue; done.add(best.code);
+          const key=`att:${subjIdx}:${date}:${best.code}`;
+          await kvDel(key.replace("att:","exc:"));
+          if(!(await kvGet(key))) await kvSet(key,{time:nowT(),by:sess.role});
+          toast(m,"✔ "+nowT()+" — تم تسجيل حضور: "+best.name,"ok",0);
+          if(isStudent()){ stopCam(); b.textContent="تم التسجيل"; return; }
+        }
+        if(unknown && Date.now()-lastWarn>5000){ lastWarn=Date.now(); toast(m,"وجه غير معروف أو غير مطابق ("+unknown+")","bad"); }
+      }finally{ busy=false; }
+    },1000);
   }catch(e){ toast(m,"تعذّر تشغيل الكاميرا: "+e.message,"bad"); b.disabled=false; }
+}
+async function delGroupPhoto(key){ if(!confirm("حذف هذه الصورة؟"))return; await kvDel(key); render(); }
+async function groupShot(){
+  const v=$("#cam"), b=$("#gBtn"), m=$("#a_msg"), out=$("#g_out");
+  try{
+    if(!stream){
+      b.disabled=true; b.textContent="جارٍ تشغيل الكاميرا..."; await startCam(v); b.disabled=false; b.textContent="📸 التقاط الصورة الآن";
+      toast(m,"وجّه الكاميرا على كل الطلاب ثم اضغط التقاط","ok"); return;
+    }
+    if(loop){clearInterval(loop);loop=null;}
+    b.disabled=true; out.innerHTML='<div class="msg">جارٍ تحليل الصورة...</div>';
+    const c=document.createElement("canvas"); c.width=v.videoWidth; c.height=v.videoHeight; c.getContext("2d").drawImage(v,0,0);
+    const faces=await faceapi.detectAllFaces(c,new faceapi.TinyFaceDetectorOptions({inputSize:608,scoreThreshold:0.4})).withFaceLandmarks().withFaceDescriptors();
+    const students=(await kvList("student:")).map(x=>x.value).filter(x=>x.descriptor).map(x=>({s:x,d:new Float32Array(x.descriptor)}));
+    const date=window.curDate||today(), time=nowT();
+    const hits=new Map(); let unknown=0; const unknownBoxes=[];
+    for(const f of faces){
+      let best=null,bd=9; for(const k of students){const dist=faceapi.euclideanDistance(f.descriptor,k.d); if(dist<bd){bd=dist;best=k.s;}}
+      if(best && bd<=0.5){ const prev=hits.get(best.code); if(!prev||bd<prev.bd){ if(prev){unknown++;unknownBoxes.push(prev.box);} hits.set(best.code,{s:best,bd,box:f.detection.box}); } else {unknown++;unknownBoxes.push(f.detection.box);} }
+      else { unknown++; unknownBoxes.push(f.detection.box); }
+    }
+    // رسم الأسماء على الصورة
+    const ctx=c.getContext("2d"), fs=Math.max(16,Math.round(c.width/45)); ctx.lineWidth=Math.max(2,c.width/300); ctx.font="bold "+fs+"px Tahoma, Arial"; ctx.textAlign="center";
+    const label=(box,text,color)=>{ ctx.strokeStyle=color; ctx.strokeRect(box.x,box.y,box.width,box.height); const w=ctx.measureText(text).width+10; ctx.fillStyle=color; ctx.fillRect(box.x+box.width/2-w/2,box.y+box.height,w,fs+8); ctx.fillStyle="#fff"; ctx.fillText(text,box.x+box.width/2,box.y+box.height+fs); };
+    hits.forEach(h=>label(h.box,h.s.name.split(" ")[0],"#15803d"));
+    unknownBoxes.forEach(bx=>label(bx,"؟","#b91c1c"));
+    // تسجيل حضور كل طالب بشكل منفصل
+    const rows=[];
+    for(const [code,h] of hits){
+      const key=`att:${subjIdx}:${date}:${code}`;
+      const old=await kvGet(key);
+      await kvDel(key.replace("att:","exc:"));
+      if(old) rows.push({name:h.s.name,status:"مسجَّل مسبقًا",time:old.time||"—",old:true});
+      else { await kvSet(key,{time,by:sess.role,via:"group"}); rows.push({name:h.s.name,status:"حاضر",time,old:false}); }
+    }
+    // حفظ الصورة بحجم صغير
+    const sc=Math.min(1,1000/c.width), c2=document.createElement("canvas"); c2.width=c.width*sc; c2.height=c.height*sc; c2.getContext("2d").drawImage(c,0,0,c2.width,c2.height);
+    const url=c2.toDataURL("image/jpeg",.7);
+    await kvSet(`gphoto:${subjIdx}:${date}:${Date.now()}`,{url,time,count:hits.size,by:sess.role});
+    out.innerHTML=`<div class="msg"><img src="${url}" style="max-width:100%;border-radius:8px">
+      <h3 style="margin-top:10px">نتيجة الصورة الجماعية — <span dir="ltr">${time}</span></h3>
+      <div>وجوه ملتقطة: ${faces.length} — تم التعرف على: <b class="ok">${hits.size}</b>${unknown?` — غير معروف: <b class="bad">${unknown}</b>`:""}</div>
+      ${rows.map(r=>`<div class="member"><div class="grow"><b>${esc(r.name)}</b></div><span class="${r.old?"mut":"ok"}">${r.status}</span><span class="mut" dir="ltr">${esc(r.time)}</span></div>`).join("")||'<div class="mut">لم يتم التعرف على أي طالب.</div>'}
+      <div class="mut">يمكنك التقاط صورة أخرى لمن لم يظهر، أو اضغط «إيقاف الكاميرا وتحديث القائمة» لرؤية الحاضرين والغائبين.</div></div>`;
+    b.disabled=false; b.textContent="📸 التقاط صورة أخرى";
+  }catch(e){ toast(m,"تعذّر التقاط الصورة: "+e.message,"bad"); if(b) b.disabled=false; }
+}
+async function markPicked(){const c=$("#pick").value; if(!c)return; await markManual(c,true);}
+async function markAll(){
+  if(!confirm("تسجيل حضور كل الطلاب الذين لم يسجّلوا بعد؟"))return;
+  const d=window.curDate||today();
+  const students=(await kvList("student:")).map(x=>x.value);
+  const att=new Set((await kvList(`att:${subjIdx}:${d}:`)).map(a=>a.key.split(":").slice(3).join(":")));
+  for(const st of students) if(!att.has(st.code)){ await kvDel(`exc:${subjIdx}:${d}:${st.code}`); await kvSet(`att:${subjIdx}:${d}:${st.code}`,{time:nowT()+" (يدوي)",by:sess.role}); }
+  render();
 }
 async function markManual(code,on){
   const key=`att:${subjIdx}:${window.curDate||today()}:${code}`;
