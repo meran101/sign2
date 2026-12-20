@@ -166,10 +166,10 @@ async function adminHtml(owner){
   </div>`:""}
 
   <div class="card"><h2>إنشاء الكودات</h2>
-    <div class="row"><input id="c_val" placeholder="اكتب الكود بنفسك"><select id="c_type"><option value="teacher">كود أستاذ</option><option value="student">كود طالب</option></select><button class="btn pri" onclick="addCode()">إضافة</button></div>
+    <div class="row"><input id="c_name" placeholder="اسم صاحب الكود"><input id="c_val" placeholder="اكتب الكود بنفسك"><select id="c_type"><option value="teacher">كود أستاذ</option><option value="student">كود طالب</option></select><button class="btn pri" onclick="addCode()">إضافة</button></div>
     <div id="c_msg"></div>
     <h3>الكودات الحالية (${codes.length})</h3>
-    ${codes.map(c=>`<div class="member"><div class="grow"><b dir="ltr">${esc(c.key.slice(5))}</b> <span class="tag">${c.value.type==="teacher"?"أستاذ":"طالب"}</span> <span class="mut">${c.value.used?"مستخدم":"غير مستخدم"}</span></div><button class="btn bad" onclick="delCode('${esc(c.key.slice(5))}')">حذف الكود</button></div>`).join("")||'<div class="mut">لا توجد كودات.</div>'}
+    ${codes.map(c=>`<div class="member"><div class="grow">${c.value.name?`<b>${esc(c.value.name)}</b> — `:""}<b dir="ltr">${esc(c.key.slice(5))}</b> <span class="tag">${c.value.type==="teacher"?"أستاذ":"طالب"}</span> <span class="mut">${c.value.used?"مستخدم":"غير مستخدم"}</span></div><button class="btn bad" onclick="delCode('${esc(c.key.slice(5))}')">حذف الكود</button></div>`).join("")||'<div class="mut">لا توجد كودات.</div>'}
   </div>
 
   <div class="card"><h2>الصلاحيات</h2>
@@ -202,7 +202,7 @@ async function addCode(){
   const v=$("#c_val").value.trim(); if(!v) return toast($("#c_msg"),"اكتب الكود","bad");
   if(/[\/\s]/.test(v)) return toast($("#c_msg"),"بدون مسافات أو شرطة مائلة","bad");
   if(await kvGet("code:"+v)) return toast($("#c_msg"),"الكود موجود مسبقًا","bad");
-  await kvSet("code:"+v,{type:$("#c_type").value,used:false}); render();
+  await kvSet("code:"+v,{type:$("#c_type").value,used:false,name:$("#c_name").value.trim().replace(/\s+/g," ")}); render();
 }
 async function delCode(c){ if(!confirm("حذف الكود؟"))return; await kvDel("code:"+c); render(); }
 async function addPerm(){
@@ -246,6 +246,7 @@ async function teacherLogin(){
   const name=$("#t_name").value.trim(), code=$("#t_code").value.trim();
   const c=await kvGet("code:"+code);
   if(!name||!c||c.type!=="teacher") return toast($("#t_msg"),"كود غير صحيح","bad");
+  if(c.name && c.name!==name.replace(/\s+/g," ")) return toast($("#t_msg"),"الاسم لا يطابق الاسم المسجّل لهذا الكود","bad");
   let t=await kvGet("teacher:"+code);
   if(t && t.name!==name) return toast($("#t_msg"),"هذا الكود مسجّل باسم آخر","bad");
   if(!t){ t={name,code,photo:"",perms:[],joined:today()}; await kvSet("teacher:"+code,t); c.used=true; await kvSet("code:"+code,c); }
@@ -270,7 +271,7 @@ async function pgStudents(box){
   }
   if(!isStudent()){
     html+=`<div class="card"><h2>تسجيل الطالب بالموقع</h2>
-      <input id="s_name" placeholder="الاسم الثلاثي"><input id="s_code" type="password" placeholder="الكود الذي أعطاك إياه الأونر">
+      <input id="s_name" placeholder="الاسم الثلاثي"><input id="s_code" type="password" placeholder="الكود الذي أعطاك إياه الأونر أو الأستاذ">
       <button class="btn pri" onclick="studentLogin()">دخول</button><div id="s_msg"></div></div>`;
     box.innerHTML=html; return;
   }
@@ -287,19 +288,22 @@ async function studentLogin(){
   if(name.split(" ").length<3) return toast($("#s_msg"),"اكتب الاسم الثلاثي كاملًا","bad");
   const c=await kvGet("code:"+code);
   if(!c||c.type!=="student") return toast($("#s_msg"),"كود غير صحيح","bad");
+  if(c.name && c.name!==name) return toast($("#s_msg"),"الاسم لا يطابق الاسم المسجّل لهذا الكود","bad");
   let s=await kvGet("student:"+code);
   if(s && s.name!==name) return toast($("#s_msg"),"هذا الكود مسجّل باسم آخر","bad");
   if(!s){ s={name,code,photo:"",descriptor:null,joined:today()}; await kvSet("student:"+code,s); c.used=true; await kvSet("code:"+code,c); }
   setSess({role:"student",name,code}); render();
 }
 async function staffAddStudent(){
-  const name=$("#n_name").value.trim().replace(/\s+/g," "), code=$("#n_code").value.trim(), m=$("#n_msg");
+  const code=$("#n_code").value.trim(), m=$("#n_msg");
+  const pre=code?await kvGet("code:"+code):null;
+  const name=($("#n_name").value.trim()||(pre&&pre.name)||"").replace(/\s+/g," ");
   if(name.split(" ").length<3) return toast(m,"اكتب الاسم الثلاثي كاملًا","bad");
   if(!code||/[\/\s]/.test(code)) return toast(m,"اكتب كودًا صالحًا بدون مسافات","bad");
   let c=await kvGet("code:"+code);
   if(c&&c.type!=="student") return toast(m,"هذا الكود مخصص لأستاذ","bad");
   if(await kvGet("student:"+code)) return toast(m,"هذا الكود مستخدم لطالب آخر","bad");
-  await kvSet("code:"+code,{type:"student",used:true});
+  await kvSet("code:"+code,{type:"student",used:true,name});
   await kvSet("student:"+code,{name,code,photo:"",descriptor:null,joined:today()});
   window.enrollTarget=code; render();
 }
