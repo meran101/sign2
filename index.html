@@ -98,7 +98,8 @@ let sess = JSON.parse(localStorage.getItem("sess")||"null");
 let page = "owner", subjIdx = null, stream = null, loop = null, modelsReady = false;
 let me = null; // سجل المعلم الحالي
 const isOwner=()=>sess&&sess.role==="owner", isTeacher=()=>sess&&sess.role==="teacher", isStudent=()=>sess&&sess.role==="student", isStaff=()=>isOwner()||isTeacher();
-const can = p=> isOwner() || (isTeacher() && me && (me.perms||[]).includes(p));
+const BASE_TEACHER_PERMS=["export_pdf","use_camera"]; // يملكها كل أستاذ تلقائيًا
+const can = p=> isOwner() || (isTeacher() && me && (BASE_TEACHER_PERMS.includes(p) || (me.perms||[]).includes(p)));
 function setSess(s){sess=s; if(s) localStorage.setItem("sess",JSON.stringify(s)); else localStorage.removeItem("sess");}
 function toast(el,t,cls){ const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=t; el.prepend(d); setTimeout(()=>d.remove(),6000); }
 function shrink(file,size=220){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const c=document.createElement("canvas");const s=Math.min(1,size/Math.max(i.width,i.height));c.width=i.width*s;c.height=i.height*s;c.getContext("2d").drawImage(i,0,0,c.width,c.height);res(c.toDataURL("image/jpeg",.8));};i.src=r.result;};r.readAsDataURL(file);});}
