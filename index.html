@@ -258,8 +258,15 @@ async function pgStudents(box){
   let html="";
   if(isStaff()){
     const list=await kvList("student:");
+    const tgt=window.enrollTarget?list.find(x=>x.value.code===window.enrollTarget):null;
+    html+=`<div class="card"><h2>إضافة طالب وتسجيله</h2>
+      <p class="mut">اجلب الطالب أمامك، اكتب اسمه الثلاثي والكود الذي أعطيته له، ثم ثبّت وجهه من الكاميرا.</p>
+      <div class="row"><input id="n_name" placeholder="الاسم الثلاثي"><input id="n_code" placeholder="كود الطالب"><button class="btn pri" onclick="staffAddStudent()">إضافة وتثبيت الوجه</button></div><div id="n_msg"></div></div>`;
+    if(tgt) html+=`<div class="card"><h2>تثبيت وجه: ${esc(tgt.value.name)}</h2>
+      <video id="cam" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="enroll()">فتح الكاميرا</button><button class="btn" onclick="window.enrollTarget=null;render()">إلغاء</button></div><div id="e_msg"></div></div>`;
     html+=`<div class="card"><h2>الطلاب الأعضاء (${list.length})</h2>
-    ${list.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div>${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
+    ${list.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div><button class="btn" onclick="window.enrollTarget='${esc(s.value.code)}';render()">${s.value.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</button>${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
+    box.innerHTML=html; return;
   }
   if(!isStudent()){
     html+=`<div class="card"><h2>تسجيل الطالب بالموقع</h2>
@@ -285,6 +292,17 @@ async function studentLogin(){
   if(!s){ s={name,code,photo:"",descriptor:null,joined:today()}; await kvSet("student:"+code,s); c.used=true; await kvSet("code:"+code,c); }
   setSess({role:"student",name,code}); render();
 }
+async function staffAddStudent(){
+  const name=$("#n_name").value.trim().replace(/\s+/g," "), code=$("#n_code").value.trim(), m=$("#n_msg");
+  if(name.split(" ").length<3) return toast(m,"اكتب الاسم الثلاثي كاملًا","bad");
+  if(!code||/[\/\s]/.test(code)) return toast(m,"اكتب كودًا صالحًا بدون مسافات","bad");
+  let c=await kvGet("code:"+code);
+  if(c&&c.type!=="student") return toast(m,"هذا الكود مخصص لأستاذ","bad");
+  if(await kvGet("student:"+code)) return toast(m,"هذا الكود مستخدم لطالب آخر","bad");
+  await kvSet("code:"+code,{type:"student",used:true});
+  await kvSet("student:"+code,{name,code,photo:"",descriptor:null,joined:today()});
+  window.enrollTarget=code; render();
+}
 let enrollStep=0;
 async function enroll(){
   const v=$("#cam"), b=$("#camBtn");
@@ -293,8 +311,9 @@ async function enroll(){
     const d=await detect(v);
     if(!d) return toast($("#e_msg"),"لم يتم العثور على وجه، حاول مرة أخرى","bad");
     const c=document.createElement("canvas"); c.width=160; c.height=160*v.videoHeight/v.videoWidth; c.getContext("2d").drawImage(v,0,0,c.width,c.height);
-    const s=await kvGet("student:"+sess.code); s.descriptor=Array.from(d.descriptor); s.photo=c.toDataURL("image/jpeg",.7);
-    await kvSet("student:"+sess.code,s); render();
+    const tcode=isStudent()?sess.code:window.enrollTarget;
+    const s=await kvGet("student:"+tcode); s.descriptor=Array.from(d.descriptor); s.photo=c.toDataURL("image/jpeg",.7);
+    await kvSet("student:"+tcode,s); window.enrollTarget=null; render();
   }catch(e){ toast($("#e_msg"),"تعذّر تشغيل الكاميرا: "+e.message,"bad"); }
 }
 
