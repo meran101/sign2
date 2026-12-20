@@ -93,6 +93,7 @@ async function kvList(prefix){
 const $ = s=>document.querySelector(s);
 const esc = s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const today = ()=>new Date().toLocaleDateString("en-CA");
+const nowT = ()=>new Date().toLocaleTimeString("en-GB",{hour12:false}); // ساعة:دقيقة:ثانية
 async function sha(t){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
 let sess = JSON.parse(localStorage.getItem("sess")||"null");
 let page = "owner", subjIdx = null, stream = null, loop = null, modelsReady = false;
@@ -343,12 +344,12 @@ async function pgSubjects(box){
     const present=new Map(att.map(a=>[a.key.split(":").slice(3).join(":"),a.value]));
     const P=students.filter(s=>present.has(s.code)), A=students.filter(s=>!present.has(s.code));
     const edit=can("edit_attendance");
-    const row=(s,isP)=>`<div class="member"><img src="${s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.name)}</b>${isP?`<div class="mut">${esc(present.get(s.code).time||"")}</div>`:""}</div>${edit?`<button class="btn" onclick="markManual('${esc(s.code)}',${isP?"false":"true"})">${isP?"اجعله غائبًا":"اجعله حاضرًا"}</button>`:""}</div>`;
+    const row=(s,isP)=>`<div class="member"><img src="${s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.name)}</b>${isP?`<div class="ok" dir="ltr" style="text-align:right">وقت التسجيل: ${esc(present.get(s.code).time||"—")}</div>`:""}</div>${edit?`<button class="btn" onclick="markManual('${esc(s.code)}',${isP?"false":"true"})">${isP?"اجعله غائبًا":"اجعله حاضرًا"}</button>`:""}</div>`;
     html+=`<div class="card"><div class="row"><h3 style="flex:1">سجل ${date}</h3>${can("export_pdf")?`<button class="btn pri" onclick="exportPdf()">رفع/تصدير PDF</button>`:""}</div>
       <h3 class="ok">الحاضرون (${P.length})</h3>${P.map(s=>row(s,true)).join("")||'<div class="mut">لا أحد.</div>'}
       <hr class="divider">
       <h3 class="bad">الغائبون (${A.length})</h3>${A.map(s=>row(s,false)).join("")||'<div class="mut">لا أحد.</div>'}</div>`;
-    window._rep={subject:subs[subjIdx],date,P:P.map(s=>s.name),A:A.map(s=>s.name)};
+    window._rep={subject:subs[subjIdx],date,P:P.map(s=>({n:s.name,t:present.get(s.code).time||"—"})),A:A.map(s=>({n:s.name}))};
   }
   box.innerHTML=html;
 }
@@ -367,7 +368,7 @@ async function attendCam(){
       if(isStudent() && best.code!==sess.code) return toast(m,"هذا الوجه لا يطابق حسابك","bad");
       if(done.has(best.code)) return; done.add(best.code);
       const key=`att:${subjIdx}:${date}:${best.code}`;
-      if(!(await kvGet(key))) await kvSet(key,{time:new Date().toLocaleTimeString("ar-IQ"),by:sess.role});
+      if(!(await kvGet(key))) await kvSet(key,{time:nowT(),by:sess.role});
       toast(m,"✔ تم تسجيل حضور: "+best.name,"ok");
       if(isStudent()){ stopCam(); b.textContent="تم التسجيل"; } else render();
     },1200);
@@ -375,13 +376,17 @@ async function attendCam(){
 }
 async function markManual(code,on){
   const key=`att:${subjIdx}:${window.curDate||today()}:${code}`;
-  on ? await kvSet(key,{time:"يدوي",by:sess.role}) : await kvDel(key); render();
+  on ? await kvSet(key,{time:nowT()+" (يدوي)",by:sess.role}) : await kvDel(key); render();
 }
 function exportPdf(){
   const r=window._rep; const w=window.open("","_blank");
-  const li=a=>a.map((n,i)=>`<tr><td>${i+1}</td><td>${esc(n)}</td></tr>`).join("");
-  w.document.write(`<html dir="rtl"><head><meta charset="utf-8"><title>حضور ${esc(r.subject)} ${r.date}</title><style>body{font-family:Tahoma,Arial;padding:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:6px}hr{border:0;border-top:3px dashed #555;margin:24px 0}</style></head><body>
-  <h2>${esc(r.subject)} — ${r.date}</h2><h3>الحاضرون (${r.P.length})</h3><table>${li(r.P)}</table><hr><h3>الغائبون (${r.A.length})</h3><table>${li(r.A)}</table>
+  const printed=new Date().toLocaleDateString("en-CA")+" "+nowT();
+  const P=r.P.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.n)}</td><td dir="ltr" style="text-align:right">${esc(x.t)}</td></tr>`).join("");
+  const A=r.A.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.n)}</td></tr>`).join("");
+  w.document.write(`<html dir="rtl"><head><meta charset="utf-8"><title>حضور ${esc(r.subject)} ${r.date}</title><style>body{font-family:Tahoma,Arial;padding:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:6px;text-align:right}th{background:#eee}hr{border:0;border-top:3px dashed #555;margin:24px 0}.m{color:#555;font-size:13px}</style></head><body>
+  <h2>${esc(r.subject)} — ${r.date}</h2><div class="m">وقت تصدير الملف: <span dir="ltr">${printed}</span></div>
+  <h3>الحاضرون (${r.P.length})</h3><table><tr><th>#</th><th>الاسم</th><th>وقت تسجيل الحضور (ساعة:دقيقة:ثانية)</th></tr>${P}</table><hr>
+  <h3>الغائبون (${r.A.length})</h3><table><tr><th>#</th><th>الاسم</th></tr>${A}</table>
   <script>setTimeout(()=>print(),400)<\/script></body></html>`);
   w.document.close();
 }
