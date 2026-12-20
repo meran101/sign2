@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نظام حضور الجامعة</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--tx:#1b2430;--mut:#6b7686;--pri:#1d4ed8;--ok:#15803d;--bad:#b91c1c;--bd:#dde3ee}
+@media(prefers-color-scheme:dark){:root{--bg:#10151d;--card:#1a212c;--tx:#e8edf5;--mut:#93a0b4;--pri:#6b9bff;--ok:#4ade80;--bad:#f87171;--bd:#2c3646}}
+*{box-sizing:border-box}
+body{margin:0;font-family:Tahoma,Arial,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:var(--card);border-bottom:1px solid var(--bd);padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+nav{display:flex;flex-wrap:wrap;gap:6px}
+nav button,.btn{background:var(--card);color:var(--tx);border:1px solid var(--bd);padding:8px 14px;border-radius:8px;cursor:pointer;font:inherit}
+nav button.on,.btn.pri{background:var(--pri);color:#fff;border-color:var(--pri)}
+.btn.bad{color:var(--bad);border-color:var(--bad)}
+main{max-width:980px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-bottom:14px}
+h2,h3{margin:0 0 10px}
+input,select{font:inherit;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);width:100%;margin-bottom:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1;min-width:140px}.row>.btn{flex:0 0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.sub{padding:22px 10px;text-align:center;font-size:17px}
+.member{display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--bd);border-radius:10px;margin-bottom:8px}
+.member img,.avatar{width:44px;height:44px;border-radius:50%;object-fit:cover;background:var(--bd)}
+.member .grow{flex:1}.mut{color:var(--mut);font-size:13px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.divider{border:0;border-top:3px dashed var(--mut);margin:18px 0;text-align:center}
+video{width:100%;max-width:420px;border-radius:10px;background:#000;display:block}
+.msg{padding:10px;border-radius:8px;background:var(--bg);margin:8px 0}
+.tag{display:inline-block;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:2px 8px;margin:2px;font-size:13px}
+label.chk{display:inline-flex;gap:4px;align-items:center;margin:2px 8px 2px 0;font-size:14px}
+label.chk input{width:auto;margin:0}
+</style>
+</head>
+<body>
+<header>
+  <nav id="nav"></nav>
+  <div id="sessbar"></div>
+</header>
+<main id="app"></main>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
+<script>
+/* ================= الإعدادات ================= */
+const CONFIG = {
+  SUPABASE_URL: "https://tyiuhbutvwuiudmlqlhd.supabase.co",
+  SUPABASE_KEY: "sb_publishable_eK_QJMeSnYCEsHv2eKUZIQ_JnIEehCj",
+  OWNER_CODE_HASH: "a2d38e62ff4c33cc24f39b4aff8137ed0d703f87faccaa9fbec5465299cf8b27" // بصمة كود الأونر (SHA-256)
+};
+const MODELS = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/";
+const DEFAULT_SUBJECTS = ["الميكانيك الهندسي","الانكليزي","الرسم الهندسي","الحقوق","الرياضيات","الجيولوجيا"];
+const KNOWN_PERMS = {
+  upload_images:"رفع الصور (صورة البروفايل)",
+  use_camera:"استخدام الكاميرا لتسجيل الحضور",
+  edit_subjects:"تعديل أسماء المواد",
+  edit_attendance:"تعديل الحضور والغياب يدويًا",
+  export_pdf:"تصدير PDF",
+  manage_students:"حذف الطلاب"
+};
+
+/* ================= طبقة البيانات ================= */
+const online = !!(CONFIG.SUPABASE_URL && CONFIG.SUPABASE_KEY);
+async function api(method, qs, body, extra){
+  const r = await fetch(CONFIG.SUPABASE_URL + "/rest/v1/kv" + qs, {
+    method, body: body ? JSON.stringify(body) : undefined,
+    headers: Object.assign({apikey:CONFIG.SUPABASE_KEY, "Content-Type":"application/json"}, CONFIG.SUPABASE_KEY.startsWith("sb_") ? {} : {Authorization:"Bearer "+CONFIG.SUPABASE_KEY}, extra||{})
+  });
+  if(!r.ok) throw new Error(await r.text());
+  const t = await r.text(); return t ? JSON.parse(t) : null;
+}
+async function kvGet(k){
+  if(!online){ const v = localStorage.getItem("kv:"+k); return v ? JSON.parse(v) : null; }
+  const r = await api("GET","?select=value&key=eq."+encodeURIComponent(k)); return r.length ? r[0].value : null;
+}
+async function kvSet(k,v){
+  if(!online){ localStorage.setItem("kv:"+k, JSON.stringify(v)); return; }
+  await api("POST","?on_conflict=key",{key:k,value:v},{Prefer:"resolution=merge-duplicates"});
+}
+async function kvDel(k){
+  if(!online){ localStorage.removeItem("kv:"+k); return; }
+  await api("DELETE","?key=eq."+encodeURIComponent(k));
+}
+async function kvList(prefix){
+  if(!online){
+    const out=[]; for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i); if(k.startsWith("kv:"+prefix)) out.push({key:k.slice(3),value:JSON.parse(localStorage.getItem(k))});} return out;
+  }
+  return await api("GET","?select=key,value&key=like."+encodeURIComponent(prefix+"*"));
+}
+
+/* ================= أدوات ================= */
+const $ = s=>document.querySelector(s);
+const esc = s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const today = ()=>new Date().toLocaleDateString("en-CA");
+async function sha(t){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
+let sess = JSON.parse(localStorage.getItem("sess")||"null");
+let page = "owner", subjIdx = null, stream = null, loop = null, modelsReady = false;
+let me = null; // سجل المعلم الحالي
+const isOwner=()=>sess&&sess.role==="owner", isTeacher=()=>sess&&sess.role==="teacher", isStudent=()=>sess&&sess.role==="student", isStaff=()=>isOwner()||isTeacher();
+const can = p=> isOwner() || (isTeacher() && me && (me.perms||[]).includes(p));
+function setSess(s){sess=s; if(s) localStorage.setItem("sess",JSON.stringify(s)); else localStorage.removeItem("sess");}
+function toast(el,t,cls){ const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=t; el.prepend(d); setTimeout(()=>d.remove(),6000); }
+function shrink(file,size=220){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const c=document.createElement("canvas");const s=Math.min(1,size/Math.max(i.width,i.height));c.width=i.width*s;c.height=i.height*s;c.getContext("2d").drawImage(i,0,0,c.width,c.height);res(c.toDataURL("image/jpeg",.8));};i.src=r.result;};r.readAsDataURL(file);});}
+function stopCam(){ if(loop){clearInterval(loop);loop=null;} if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} }
+async function loadModels(){
+  if(modelsReady) return;
+  await faceapi.nets.tinyFaceDetector.loadFromUri(MODELS);
+  await faceapi.nets.faceLandmark68Net.loadFromUri(MODELS);
+  await faceapi.nets.faceRecognitionNet.loadFromUri(MODELS);
+  modelsReady = true;
+}
+async function startCam(video){
+  await loadModels();
+  stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"}});
+  video.srcObject = stream; await video.play();
+}
+const detect = v=>faceapi.detectSingleFace(v,new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
+
+/* ================= التنقل ================= */
+const PAGES = [["owner","تسجيل دخول الأونر"],["teachers","تسجيل دخول الأساتذة"],["students","تسجيل الطالب بالموقع"],["subjects","المواد الدراسية وتسجيل الحضور"]];
+async function refreshMe(){
+  me = null;
+  if(isTeacher()){
+    me = await kvGet("teacher:"+sess.code);
+    if(!me){ setSess(null); alert("تم إنهاء جلستك من قبل الأونر."); }
+  }
+}
+async function render(){
+  stopCam();
+  await refreshMe();
+  $("#nav").innerHTML = PAGES.map(([k,t])=>`<button class="${page===k?"on":""}" onclick="go('${k}')">${t}</button>`).join("");
+  $("#sessbar").innerHTML = sess ? `<span class="mut">${esc(sess.name)} (${{owner:"أونر",teacher:"أستاذ",student:"طالب"}[sess.role]})</span> <button class="btn" onclick="logout()">خروج</button>` : "";
+  const app=$("#app");
+  app.innerHTML = online ? "" : `<div class="msg">⚠ وضع تجريبي محلي: البيانات تُحفظ في هذا المتصفح فقط. اربط Supabase في ملف الإعدادات ليعمل الموقع بين الأجهزة.</div>`;
+  const box=document.createElement("div"); app.appendChild(box);
+  try{
+    if(page==="owner") await pgOwner(box);
+    else if(page==="teachers") await pgTeachers(box);
+    else if(page==="students") await pgStudents(box);
+    else await pgSubjects(box);
+  }catch(e){ box.innerHTML=`<div class="msg bad">خطأ: ${esc(e.message)}</div>`; }
+}
+function go(p){page=p;subjIdx=null;render();}
+function logout(){setSess(null);render();}
+
+/* ================= صفحة الأونر ================= */
+async function pgOwner(box){
+  if(!isOwner()){
+    box.innerHTML=`<div class="card"><h2>تسجيل دخول الأونر</h2>
+      <input id="o_name" placeholder="الاسم"><input id="o_code" type="password" placeholder="كود الأونر">
+      <button class="btn pri" onclick="ownerLogin()">دخول</button><div id="o_msg"></div></div>`;
+    return;
+  }
+  const prof = (await kvGet("owner:profile"))||{name:sess.name,photo:""};
+  const codes = await kvList("code:"), perms = await kvList("perm:"), teachers = await kvList("teacher:");
+  const students = await kvList("student:");
+  box.innerHTML=`
+  <div class="card"><h2>البروفايل</h2>
+    <div class="member"><img src="${prof.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(prof.name)}</b><div class="mut">الأونر — تحكم كامل</div></div></div>
+    <div class="row"><input type="file" id="o_photo" accept="image/*"><button class="btn" onclick="ownerPhoto()">تغيير الصورة</button></div>
+  </div>
+
+  <div class="card"><h2>إنشاء الكودات</h2>
+    <div class="row"><input id="c_val" placeholder="اكتب الكود بنفسك"><select id="c_type"><option value="teacher">كود أستاذ</option><option value="student">كود طالب</option></select><button class="btn pri" onclick="addCode()">إضافة</button></div>
+    <div id="c_msg"></div>
+    <h3>الكودات الحالية (${codes.length})</h3>
+    ${codes.map(c=>`<div class="member"><div class="grow"><b dir="ltr">${esc(c.key.slice(5))}</b> <span class="tag">${c.value.type==="teacher"?"أستاذ":"طالب"}</span> <span class="mut">${c.value.used?"مستخدم":"غير مستخدم"}</span></div><button class="btn bad" onclick="delCode('${esc(c.key.slice(5))}')">حذف الكود</button></div>`).join("")||'<div class="mut">لا توجد كودات.</div>'}
+  </div>
+
+  <div class="card"><h2>الصلاحيات</h2>
+    <div class="mut">اكتب معرّف الصلاحية. المعرّفات التي تعمل مباشرة في الموقع: ${Object.keys(KNOWN_PERMS).map(k=>`<span class="tag" dir="ltr">${k}</span>`).join("")}</div>
+    <div class="row" style="margin-top:8px"><input id="p_key" dir="ltr" placeholder="مثال: upload_images"><input id="p_label" placeholder="وصف (اختياري)"><button class="btn pri" onclick="addPerm()">إضافة صلاحية</button></div>
+    ${perms.map(p=>`<span class="tag"><span dir="ltr">${esc(p.key.slice(5))}</span> — ${esc(p.value.label||KNOWN_PERMS[p.key.slice(5)]||"")} <a href="#" class="bad" onclick="delPerm('${esc(p.key.slice(5))}');return false">✕</a></span>`).join("")}
+  </div>
+
+  <div class="card"><h2>الأساتذة وصلاحياتهم (${teachers.length})</h2>
+    ${teachers.map(t=>`<div class="member" style="align-items:flex-start"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b> <span class="mut" dir="ltr">${esc(t.value.code)}</span><div>${perms.map(p=>`<label class="chk"><input type="checkbox" ${(t.value.perms||[]).includes(p.key.slice(5))?"checked":""} onchange="togglePerm('${esc(t.value.code)}','${esc(p.key.slice(5))}',this.checked)">${esc(p.key.slice(5))}</label>`).join("")||'<span class="mut">أضف صلاحيات أولًا.</span>'}</div></div><button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button></div>`).join("")||'<div class="mut">لم يسجّل أي أستاذ بعد.</div>'}
+  </div>
+
+  <div class="card"><h2>الطلاب (${students.length})</h2>
+    ${students.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت":"الوجه غير مثبّت"}</div></div><button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button></div>`).join("")||'<div class="mut">لا يوجد طلاب.</div>'}
+  </div>
+
+  <div class="card"><h2>أسماء المواد</h2>
+    ${(await getSubjects()).map((s,i)=>`<div class="row"><input id="sn${i}" value="${esc(s)}"><button class="btn" onclick="renameSubject(${i})">حفظ</button></div>`).join("")}
+  </div>`;
+}
+async function ownerLogin(){
+  const name=$("#o_name").value.trim(), code=$("#o_code").value;
+  if(!name||!code) return toast($("#o_msg"),"أدخل الاسم والكود","bad");
+  if(CONFIG.OWNER_CODE_HASH!==await sha(code)) return toast($("#o_msg"),"الكود غير صحيح","bad");
+  const p=await kvGet("owner:profile"); if(!p) await kvSet("owner:profile",{name,photo:""});
+  setSess({role:"owner",name,code:"owner"}); render();
+}
+async function ownerPhoto(){const f=$("#o_photo").files[0]; if(!f)return; const p=(await kvGet("owner:profile"))||{name:sess.name}; p.photo=await shrink(f); await kvSet("owner:profile",p); render();}
+async function addCode(){
+  const v=$("#c_val").value.trim(); if(!v) return toast($("#c_msg"),"اكتب الكود","bad");
+  if(/[\/\s]/.test(v)) return toast($("#c_msg"),"بدون مسافات أو شرطة مائلة","bad");
+  if(await kvGet("code:"+v)) return toast($("#c_msg"),"الكود موجود مسبقًا","bad");
+  await kvSet("code:"+v,{type:$("#c_type").value,used:false}); render();
+}
+async function delCode(c){ if(!confirm("حذف الكود؟"))return; await kvDel("code:"+c); render(); }
+async function addPerm(){
+  const k=$("#p_key").value.trim(); if(!k)return;
+  await kvSet("perm:"+k,{label:$("#p_label").value.trim()}); render();
+}
+async function delPerm(k){await kvDel("perm:"+k);render();}
+async function togglePerm(code,p,on){
+  const t=await kvGet("teacher:"+code); if(!t)return;
+  const s=new Set(t.perms||[]); on?s.add(p):s.delete(p); t.perms=[...s]; await kvSet("teacher:"+code,t);
+}
+async function kick(code){ if(!confirm("طرد هذا الأستاذ؟"))return; await kvDel("teacher:"+code); await kvDel("code:"+code); render(); }
+async function delStudent(code){
+  if(!confirm("حذف الطالب وبياناته؟"))return;
+  await kvDel("student:"+code); await kvDel("code:"+code);
+  for(const a of await kvList("att:")) if(a.key.endsWith(":"+code)) await kvDel(a.key);
+  render();
+}
+async function getSubjects(){return (await kvGet("subjects"))||DEFAULT_SUBJECTS;}
+async function renameSubject(i){const s=await getSubjects(); s[i]=$("#sn"+i).value.trim()||s[i]; await kvSet("subjects",s); render();}
+
+/* ================= صفحة الأساتذة ================= */
+async function pgTeachers(box){
+  if(!isStaff()){
+    box.innerHTML=`<div class="card"><h2>تسجيل دخول الأساتذة</h2>
+      <input id="t_name" placeholder="الاسم"><input id="t_code" type="password" placeholder="الكود الذي أعطاك إياه الأونر">
+      <button class="btn pri" onclick="teacherLogin()">دخول</button><div id="t_msg"></div></div>`;
+    return;
+  }
+  const teachers = await kvList("teacher:");
+  let mine="";
+  if(isTeacher()){
+    mine=`<div class="card"><h2>بروفايلي</h2><div class="member"><img src="${me.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(me.name)}</b><div>${(me.perms||[]).map(p=>`<span class="tag" dir="ltr">${esc(p)}</span>`).join("")||'<span class="mut">بدون صلاحيات إضافية</span>'}</div></div></div>
+    ${can("upload_images")?`<div class="row"><input type="file" id="t_photo" accept="image/*"><button class="btn" onclick="teacherPhoto()">تغيير الصورة</button></div>`:'<div class="mut">ليست لديك صلاحية رفع الصور.</div>'}</div>`;
+  }
+  box.innerHTML=mine+`<div class="card"><h2>الأساتذة الأعضاء (${teachers.length})</h2>
+    ${teachers.map(t=>`<div class="member"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b></div>${isOwner()?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لا يوجد أساتذة.</div>'}</div>`;
+}
+async function teacherLogin(){
+  const name=$("#t_name").value.trim(), code=$("#t_code").value.trim();
+  const c=await kvGet("code:"+code);
+  if(!name||!c||c.type!=="teacher") return toast($("#t_msg"),"كود غير صحيح","bad");
+  let t=await kvGet("teacher:"+code);
+  if(t && t.name!==name) return toast($("#t_msg"),"هذا الكود مسجّل باسم آخر","bad");
+  if(!t){ t={name,code,photo:"",perms:[],joined:today()}; await kvSet("teacher:"+code,t); c.used=true; await kvSet("code:"+code,c); }
+  setSess({role:"teacher",name,code}); render();
+}
+async function teacherPhoto(){const f=$("#t_photo").files[0]; if(!f)return; me.photo=await shrink(f); await kvSet("teacher:"+me.code,me); render();}
+
+/* ================= صفحة الطلاب ================= */
+async function pgStudents(box){
+  let html="";
+  if(isStaff()){
+    const list=await kvList("student:");
+    html+=`<div class="card"><h2>الطلاب الأعضاء (${list.length})</h2>
+    ${list.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div>${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
+  }
+  if(!isStudent()){
+    html+=`<div class="card"><h2>تسجيل الطالب بالموقع</h2>
+      <input id="s_name" placeholder="الاسم الثلاثي"><input id="s_code" type="password" placeholder="الكود الذي أعطاك إياه الأونر">
+      <button class="btn pri" onclick="studentLogin()">دخول</button><div id="s_msg"></div></div>`;
+    box.innerHTML=html; return;
+  }
+  const s=await kvGet("student:"+sess.code);
+  if(!s){ setSess(null); return render(); }
+  html+=`<div class="card"><h2>بروفايلي</h2><div class="member"><img src="${s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.name)}</b><div class="${s.descriptor?"ok":"bad"}">${s.descriptor?"تم تثبيت وجهك ✔":"وجهك غير مثبّت بعد"}</div></div></div></div>
+  <div class="card"><h2>${s.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</h2>
+    <p class="mut">انظر للكاميرا بوضوح وبإضاءة جيدة ثم اضغط التقاط.</p>
+    <video id="cam" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="enroll()">فتح الكاميرا</button></div><div id="e_msg"></div></div>`;
+  box.innerHTML=html;
+}
+async function studentLogin(){
+  const name=$("#s_name").value.trim().replace(/\s+/g," "), code=$("#s_code").value.trim();
+  if(name.split(" ").length<3) return toast($("#s_msg"),"اكتب الاسم الثلاثي كاملًا","bad");
+  const c=await kvGet("code:"+code);
+  if(!c||c.type!=="student") return toast($("#s_msg"),"كود غير صحيح","bad");
+  let s=await kvGet("student:"+code);
+  if(s && s.name!==name) return toast($("#s_msg"),"هذا الكود مسجّل باسم آخر","bad");
+  if(!s){ s={name,code,photo:"",descriptor:null,joined:today()}; await kvSet("student:"+code,s); c.used=true; await kvSet("code:"+code,c); }
+  setSess({role:"student",name,code}); render();
+}
+let enrollStep=0;
+async function enroll(){
+  const v=$("#cam"), b=$("#camBtn");
+  try{
+    if(!stream){ b.textContent="جارٍ التحميل..."; await startCam(v); b.textContent="التقاط وتثبيت"; return; }
+    const d=await detect(v);
+    if(!d) return toast($("#e_msg"),"لم يتم العثور على وجه، حاول مرة أخرى","bad");
+    const c=document.createElement("canvas"); c.width=160; c.height=160*v.videoHeight/v.videoWidth; c.getContext("2d").drawImage(v,0,0,c.width,c.height);
+    const s=await kvGet("student:"+sess.code); s.descriptor=Array.from(d.descriptor); s.photo=c.toDataURL("image/jpeg",.7);
+    await kvSet("student:"+sess.code,s); render();
+  }catch(e){ toast($("#e_msg"),"تعذّر تشغيل الكاميرا: "+e.message,"bad"); }
+}
+
+/* ================= المواد والحضور ================= */
+async function pgSubjects(box){
+  const subs=await getSubjects();
+  if(!sess){ box.innerHTML=`<div class="card"><h2>المواد الدراسية وتسجيل الحضور</h2><div class="msg">سجّل دخولك أولًا (كطالب من صفحة تسجيل الطالب، أو كأستاذ/أونر).</div></div>`; return; }
+  if(subjIdx===null){
+    box.innerHTML=`<div class="card"><h2>المواد الدراسية وتسجيل الحضور</h2><div class="grid">${subs.map((s,i)=>`<button class="btn sub" onclick="openSubject(${i})">${esc(s)}</button>`).join("")}</div></div>`;
+    return;
+  }
+  const date = isStaff() ? (window.curDate||today()) : today();
+  const camAllowed = isStudent() || can("use_camera");
+  let html=`<div class="card"><button class="btn" onclick="openSubject(null)">← رجوع</button> <h2 style="display:inline;margin-right:10px">${esc(subs[subjIdx])}</h2>
+    ${isStaff()?`<div class="row" style="margin-top:10px"><input type="date" id="d" value="${date}" onchange="window.curDate=this.value;render()"></div>`:`<div class="mut">تاريخ اليوم: ${date}</div>`}</div>`;
+  if(camAllowed){
+    html+=`<div class="card"><h3>تسجيل الحضور بالوجه</h3><video id="cam" playsinline muted></video>
+      <div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="attendCam()">فتح الكاميرا</button></div><div id="a_msg"></div></div>`;
+  }
+  if(isStaff()){
+    const students=(await kvList("student:")).map(x=>x.value);
+    const att=await kvList(`att:${subjIdx}:${date}:`);
+    const present=new Map(att.map(a=>[a.key.split(":").slice(3).join(":"),a.value]));
+    const P=students.filter(s=>present.has(s.code)), A=students.filter(s=>!present.has(s.code));
+    const edit=can("edit_attendance");
+    const row=(s,isP)=>`<div class="member"><img src="${s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.name)}</b>${isP?`<div class="mut">${esc(present.get(s.code).time||"")}</div>`:""}</div>${edit?`<button class="btn" onclick="markManual('${esc(s.code)}',${isP?"false":"true"})">${isP?"اجعله غائبًا":"اجعله حاضرًا"}</button>`:""}</div>`;
+    html+=`<div class="card"><div class="row"><h3 style="flex:1">سجل ${date}</h3>${can("export_pdf")?`<button class="btn pri" onclick="exportPdf()">رفع/تصدير PDF</button>`:""}</div>
+      <h3 class="ok">الحاضرون (${P.length})</h3>${P.map(s=>row(s,true)).join("")||'<div class="mut">لا أحد.</div>'}
+      <hr class="divider">
+      <h3 class="bad">الغائبون (${A.length})</h3>${A.map(s=>row(s,false)).join("")||'<div class="mut">لا أحد.</div>'}</div>`;
+    window._rep={subject:subs[subjIdx],date,P:P.map(s=>s.name),A:A.map(s=>s.name)};
+  }
+  box.innerHTML=html;
+}
+function openSubject(i){subjIdx=i;render();}
+async function attendCam(){
+  const v=$("#cam"), b=$("#camBtn"), m=$("#a_msg");
+  try{
+    b.disabled=true; b.textContent="جارٍ التحميل..."; await startCam(v); b.textContent="الكاميرا تعمل…";
+    const students=(await kvList("student:")).map(x=>x.value).filter(s=>s.descriptor);
+    const known=students.map(s=>({s,d:new Float32Array(s.descriptor)}));
+    const date=isStaff()?(window.curDate||today()):today(); const done=new Set();
+    loop=setInterval(async()=>{
+      const d=await detect(v); if(!d) return;
+      let best=null,bd=9; for(const k of known){const dist=faceapi.euclideanDistance(d.descriptor,k.d); if(dist<bd){bd=dist;best=k.s;}}
+      if(!best||bd>0.5) return toast(m,"لم يتم التعرف على الوجه","bad");
+      if(isStudent() && best.code!==sess.code) return toast(m,"هذا الوجه لا يطابق حسابك","bad");
+      if(done.has(best.code)) return; done.add(best.code);
+      const key=`att:${subjIdx}:${date}:${best.code}`;
+      if(!(await kvGet(key))) await kvSet(key,{time:new Date().toLocaleTimeString("ar-IQ"),by:sess.role});
+      toast(m,"✔ تم تسجيل حضور: "+best.name,"ok");
+      if(isStudent()){ stopCam(); b.textContent="تم التسجيل"; } else render();
+    },1200);
+  }catch(e){ toast(m,"تعذّر تشغيل الكاميرا: "+e.message,"bad"); b.disabled=false; }
+}
+async function markManual(code,on){
+  const key=`att:${subjIdx}:${window.curDate||today()}:${code}`;
+  on ? await kvSet(key,{time:"يدوي",by:sess.role}) : await kvDel(key); render();
+}
+function exportPdf(){
+  const r=window._rep; const w=window.open("","_blank");
+  const li=a=>a.map((n,i)=>`<tr><td>${i+1}</td><td>${esc(n)}</td></tr>`).join("");
+  w.document.write(`<html dir="rtl"><head><meta charset="utf-8"><title>حضور ${esc(r.subject)} ${r.date}</title><style>body{font-family:Tahoma,Arial;padding:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:6px}hr{border:0;border-top:3px dashed #555;margin:24px 0}</style></head><body>
+  <h2>${esc(r.subject)} — ${r.date}</h2><h3>الحاضرون (${r.P.length})</h3><table>${li(r.P)}</table><hr><h3>الغائبون (${r.A.length})</h3><table>${li(r.A)}</table>
+  <script>setTimeout(()=>print(),400)<\/script></body></html>`);
+  w.document.close();
+}
+
+render();
+</script>
+</body>
+</html>
