@@ -342,7 +342,12 @@ async function pgSubjects(box){
   if(EM()) html+=`<div class="card"><div class="row"><input id="sname" value="${esc(subs[subjIdx])}"><button class="btn" onclick="renameHere()">تغيير اسم المادة</button></div></div>`;
   if(camAllowed){
     html+=`<div class="card"><h3>تسجيل الحضور بالوجه</h3><video id="cam" playsinline muted></video>
-      <div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="attendCam()">فتح الكاميرا</button>${isStaff()?`<button class="btn pri" id="gBtn" onclick="groupShot()">📸 صورة جماعية لكل الطلاب</button>`:""}<button class="btn" onclick="render()">إيقاف الكاميرا وتحديث القائمة</button></div><div class="mut">يتعرف الموقع على عدة وجوه في نفس الصورة، وتستمر الكاميرا حتى تضغط إيقاف.</div><div id="a_msg"></div><div id="g_out"></div></div>`;
+      <div class="row" style="margin-top:8px">
+        <button class="btn pri" id="camBtn" onclick="attendCam()">👤 تسجيل فردي (كل طالب لوحده)</button>
+        ${isStaff()?`<button class="btn pri" id="gBtn" onclick="groupMode()">👥 تسجيل جماعي (صورة واحدة)</button><button class="btn pri" id="gShot" onclick="groupShot()" style="display:none">📸 التقاط الصورة الآن</button>`:""}
+        <button class="btn bad" onclick="render()">⏹ إيقاف الكاميرا</button></div>
+      <div class="mut">الفردي: يتعرف على وجه واحد في كل مرة ويسجّل حضوره فورًا. الجماعي: صورة واحدة تجمع الطلاب ويُسجَّل لكل طالب حضوره بشكل منفصل. زر الإيقاف يغلق الكاميرا ويحدّث القائمة.</div>
+      <div id="a_msg"></div><div id="g_out"></div></div>`;
   }
   if(isStaff()){
     const students=(await kvList("student:")).map(x=>x.value);
@@ -375,7 +380,8 @@ function openSubject(i){subjIdx=i;render();}
 async function attendCam(){
   const v=$("#cam"), b=$("#camBtn"), m=$("#a_msg");
   try{
-    b.disabled=true; b.textContent="جارٍ التحميل..."; await startCam(v); b.textContent="الكاميرا تعمل…";
+    if(loop) return; const gs=$("#gShot"); if(gs) gs.style.display="none"; const go=$("#g_out"); if(go) go.innerHTML="";
+    b.disabled=true; b.textContent="جارٍ التحميل..."; if(!stream) await startCam(v); b.textContent="👤 التسجيل الفردي يعمل…";
     const students=(await kvList("student:")).map(x=>x.value).filter(s=>s.descriptor);
     const known=students.map(s=>({s,d:new Float32Array(s.descriptor)}));
     const date=isStaff()?(window.curDate||today()):today(); const done=new Set();
@@ -383,7 +389,7 @@ async function attendCam(){
     loop=setInterval(async()=>{
       if(busy) return; busy=true;
       try{
-        const faces=await detectAll(v); let unknown=0;
+        const d1=await detect(v); const faces=d1?[d1]:[]; let unknown=0;
         for(const f of faces){
           let best=null,bd=9; for(const k of known){const dist=faceapi.euclideanDistance(f.descriptor,k.d); if(dist<bd){bd=dist;best=k.s;}}
           if(!best||bd>0.5){ unknown++; continue; }
@@ -401,13 +407,19 @@ async function attendCam(){
   }catch(e){ toast(m,"تعذّر تشغيل الكاميرا: "+e.message,"bad"); b.disabled=false; }
 }
 async function delGroupPhoto(key){ if(!confirm("حذف هذه الصورة؟"))return; await kvDel(key); render(); }
-async function groupShot(){
-  const v=$("#cam"), b=$("#gBtn"), m=$("#a_msg"), out=$("#g_out");
+async function groupMode(){
+  const v=$("#cam"), gb=$("#gBtn"), m=$("#a_msg"), cb=$("#camBtn"), gs=$("#gShot");
   try{
-    if(!stream){
-      b.disabled=true; b.textContent="جارٍ تشغيل الكاميرا..."; await startCam(v); b.disabled=false; b.textContent="📸 التقاط الصورة الآن";
-      toast(m,"وجّه الكاميرا على كل الطلاب ثم اضغط التقاط","ok"); return;
-    }
+    if(loop){clearInterval(loop);loop=null;}
+    if(cb){cb.disabled=false; cb.textContent="👤 تسجيل فردي (كل طالب لوحده)";}
+    if(!stream){ gb.disabled=true; gb.textContent="جارٍ تشغيل الكاميرا..."; await startCam(v); gb.disabled=false; gb.textContent="👥 تسجيل جماعي (صورة واحدة)"; }
+    gs.style.display=""; toast(m,"وجّه الكاميرا على كل الطلاب ثم اضغط «التقاط الصورة الآن»","ok");
+  }catch(e){ toast(m,"تعذّر تشغيل الكاميرا: "+e.message,"bad"); if(gb) gb.disabled=false; }
+}
+async function groupShot(){
+  const v=$("#cam"), b=$("#gShot"), m=$("#a_msg"), out=$("#g_out");
+  try{
+    if(!stream){ toast(m,"اضغط «تسجيل جماعي» لتشغيل الكاميرا أولًا","bad"); return; }
     if(loop){clearInterval(loop);loop=null;}
     b.disabled=true; out.innerHTML='<div class="msg">جارٍ تحليل الصورة...</div>';
     const c=document.createElement("canvas"); c.width=v.videoWidth; c.height=v.videoHeight; c.getContext("2d").drawImage(v,0,0);
