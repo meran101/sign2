@@ -98,6 +98,8 @@ async function sha(t){const b=await crypto.subtle.digest("SHA-256",new TextEncod
 let sess = JSON.parse(localStorage.getItem("sess")||"null");
 let page = "owner", subjIdx = null, stream = null, loop = null, modelsReady = false;
 let me = null; // سجل المعلم الحالي
+let editMode = localStorage.getItem("edit")==="1", titles = {};
+const EM = ()=>isStaff() && editMode;
 const isOwner=()=>sess&&sess.role==="owner", isTeacher=()=>sess&&sess.role==="teacher", isStudent=()=>sess&&sess.role==="student", isStaff=()=>isOwner()||isTeacher();
 const BASE_TEACHER_PERMS=Object.keys(KNOWN_PERMS); // يملكها كل أستاذ تلقائيًا
 const can = p=> isOwner() || (isTeacher() && me && (BASE_TEACHER_PERMS.includes(p) || (me.perms||[]).includes(p)));
@@ -131,8 +133,9 @@ async function refreshMe(){
 async function render(){
   stopCam();
   await refreshMe();
-  $("#nav").innerHTML = PAGES.map(([k,t])=>`<button class="${page===k?"on":""}" onclick="go('${k}')">${t}</button>`).join("");
-  $("#sessbar").innerHTML = sess ? `<span class="mut">${esc(sess.name)} (${{owner:"أونر",teacher:"أستاذ",student:"طالب"}[sess.role]})</span> <button class="btn" onclick="logout()">خروج</button>` : "";
+  titles=(await kvGet("titles"))||{};
+  $("#nav").innerHTML = PAGES.map(([k,t])=>`<button class="${page===k?"on":""}" onclick="go('${k}')">${esc(titles[k]||t)}</button>`).join("");
+  $("#sessbar").innerHTML = sess ? `${isStaff()?`<button class="btn ${editMode?"pri":""}" onclick="toggleEdit()">${editMode?"إنهاء التحرير":"✎ تحرير"}</button> `:""}<span class="mut">${esc(sess.name)} (${{owner:"أونر",teacher:"أستاذ",student:"طالب"}[sess.role]})</span> <button class="btn" onclick="logout()">خروج</button>` : "";
   const app=$("#app");
   app.innerHTML = online ? "" : `<div class="msg">⚠ وضع تجريبي محلي: البيانات تُحفظ في هذا المتصفح فقط. اربط Supabase في ملف الإعدادات ليعمل الموقع بين الأجهزة.</div>`;
   const box=document.createElement("div"); app.appendChild(box);
@@ -142,6 +145,7 @@ async function render(){
     else if(page==="students") await pgStudents(box);
     else await pgSubjects(box);
   }catch(e){ box.innerHTML=`<div class="msg bad">خطأ: ${esc(e.message)}</div>`; }
+  await extras(app);
 }
 function go(p){page=p;subjIdx=null;render();}
 function logout(){setSess(null);render();}
@@ -219,7 +223,7 @@ async function kick(code){ if(!confirm("طرد هذا الأستاذ؟"))return;
 async function delStudent(code){
   if(!confirm("حذف الطالب وبياناته؟"))return;
   await kvDel("student:"+code); await kvDel("code:"+code);
-  for(const a of await kvList("att:")) if(a.key.endsWith(":"+code)) await kvDel(a.key);
+  for(const pre of ["att:","exc:"]) for(const a of await kvList(pre)) if(a.key.endsWith(":"+code)) await kvDel(a.key);
   render();
 }
 async function getSubjects(){return (await kvGet("subjects"))||DEFAULT_SUBJECTS;}
@@ -240,7 +244,7 @@ async function pgTeachers(box){
     ${can("upload_images")?`<div class="row"><input type="file" id="t_photo" accept="image/*"><button class="btn" onclick="teacherPhoto()">تغيير الصورة</button></div>`:'<div class="mut">ليست لديك صلاحية رفع الصور.</div>'}</div>`;
   }
   box.innerHTML=mine+`<div class="card"><h2>الأساتذة الأعضاء (${teachers.length})</h2>
-    ${teachers.map(t=>`<div class="member"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b></div>${isOwner()?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لا يوجد أساتذة.</div>'}</div>`
+    ${teachers.map(t=>`<div class="member"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b></div>${EM()?`<button class="btn" onclick="setPhoto('teacher','${esc(t.value.code)}')">تغيير الصورة</button>`:""}${isOwner()?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لا يوجد أساتذة.</div>'}</div>`
   if(isTeacher()) box.innerHTML += await adminHtml(false);
 }
 async function teacherLogin(){
@@ -267,7 +271,7 @@ async function pgStudents(box){
     if(tgt) html+=`<div class="card"><h2>تثبيت وجه: ${esc(tgt.value.name)}</h2>
       <video id="cam" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="enroll()">فتح الكاميرا</button><button class="btn" onclick="window.enrollTarget=null;render()">إلغاء</button></div><div id="e_msg"></div></div>`;
     html+=`<div class="card"><h2>الطلاب الأعضاء (${list.length})</h2>
-    ${list.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div><button class="btn" onclick="window.enrollTarget='${esc(s.value.code)}';render()">${s.value.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</button>${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
+    ${list.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div>${EM()?`<button class="btn" onclick="setPhoto('student','${esc(s.value.code)}')">تغيير الصورة</button>`:""}<button class="btn" onclick="window.enrollTarget='${esc(s.value.code)}';render()">${s.value.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</button>${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
     box.innerHTML=html; return;
   }
   if(!isStudent()){
@@ -334,6 +338,7 @@ async function pgSubjects(box){
   const camAllowed = isStudent() || can("use_camera");
   let html=`<div class="card"><button class="btn" onclick="openSubject(null)">← رجوع</button> <h2 style="display:inline;margin-right:10px">${esc(subs[subjIdx])}</h2>
     ${isStaff()?`<div class="row" style="margin-top:10px"><input type="date" id="d" value="${date}" onchange="window.curDate=this.value;render()"></div>`:`<div class="mut">تاريخ اليوم: ${date}</div>`}</div>`;
+  if(EM()) html+=`<div class="card"><div class="row"><input id="sname" value="${esc(subs[subjIdx])}"><button class="btn" onclick="renameHere()">تغيير اسم المادة</button></div></div>`;
   if(camAllowed){
     html+=`<div class="card"><h3>تسجيل الحضور بالوجه</h3><video id="cam" playsinline muted></video>
       <div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="attendCam()">فتح الكاميرا</button></div><div id="a_msg"></div></div>`;
@@ -341,14 +346,17 @@ async function pgSubjects(box){
   if(isStaff()){
     const students=(await kvList("student:")).map(x=>x.value);
     const att=await kvList(`att:${subjIdx}:${date}:`);
+    const excl=new Set((await kvList(`exc:${subjIdx}:${date}:`)).map(a=>a.key.split(":").slice(3).join(":")));
     const present=new Map(att.map(a=>[a.key.split(":").slice(3).join(":"),a.value]));
-    const P=students.filter(s=>present.has(s.code)), A=students.filter(s=>!present.has(s.code));
+    const P=students.filter(s=>present.has(s.code)&&!excl.has(s.code)), A=students.filter(s=>!present.has(s.code)&&!excl.has(s.code)), X=students.filter(s=>excl.has(s.code));
     const edit=can("edit_attendance");
-    const row=(s,isP)=>`<div class="member"><img src="${s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.name)}</b>${isP?`<div class="ok" dir="ltr" style="text-align:right">وقت التسجيل: ${esc(present.get(s.code).time||"—")}</div>`:""}</div>${edit?`<button class="btn" onclick="markManual('${esc(s.code)}',${isP?"false":"true"})">${isP?"اجعله غائبًا":"اجعله حاضرًا"}</button>`:""}</div>`;
+    const ph=s=>s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+    const row=(s,isP)=>`<div class="member"><img src="${ph(s)}"><div class="grow"><b>${esc(s.name)}</b>${isP?`<div class="ok" dir="ltr" style="text-align:right">وقت التسجيل: ${esc(present.get(s.code).time||"—")}</div>`:""}</div>${edit?`<button class="btn" onclick="markManual('${esc(s.code)}',${isP?"false":"true"})">${isP?"اجعله غائبًا":"اجعله حاضرًا"}</button><button class="btn bad" onclick="removeDay('${esc(s.code)}')">🗑 حذف</button>`:""}</div>`;
     html+=`<div class="card"><div class="row"><h3 style="flex:1">سجل ${date}</h3>${can("export_pdf")?`<button class="btn pri" onclick="exportPdf()">رفع/تصدير PDF</button>`:""}</div>
       <h3 class="ok">الحاضرون (${P.length})</h3>${P.map(s=>row(s,true)).join("")||'<div class="mut">لا أحد.</div>'}
       <hr class="divider">
-      <h3 class="bad">الغائبون (${A.length})</h3>${A.map(s=>row(s,false)).join("")||'<div class="mut">لا أحد.</div>'}</div>`;
+      <h3 class="bad">الغائبون (${A.length})</h3>${A.map(s=>row(s,false)).join("")||'<div class="mut">لا أحد.</div>'}
+      ${edit&&X.length?`<hr class="divider"><h3 class="mut">المحذوفون من سجل هذا اليوم (${X.length})</h3>${X.map(s=>`<div class="member"><img src="${ph(s)}"><div class="grow"><b>${esc(s.name)}</b></div><button class="btn" onclick="restoreDay('${esc(s.code)}')">استرجاع</button></div>`).join("")}`:""}</div>`;
     window._rep={subject:subs[subjIdx],date,P:P.map(s=>({n:s.name,t:present.get(s.code).time||"—"})),A:A.map(s=>({n:s.name}))};
   }
   box.innerHTML=html;
@@ -368,7 +376,7 @@ async function attendCam(){
       if(isStudent() && best.code!==sess.code) return toast(m,"هذا الوجه لا يطابق حسابك","bad");
       if(done.has(best.code)) return; done.add(best.code);
       const key=`att:${subjIdx}:${date}:${best.code}`;
-      if(!(await kvGet(key))) await kvSet(key,{time:nowT(),by:sess.role});
+      await kvDel(key.replace("att:","exc:")); if(!(await kvGet(key))) await kvSet(key,{time:nowT(),by:sess.role});
       toast(m,"✔ تم تسجيل حضور: "+best.name,"ok");
       if(isStudent()){ stopCam(); b.textContent="تم التسجيل"; } else render();
     },1200);
@@ -376,7 +384,7 @@ async function attendCam(){
 }
 async function markManual(code,on){
   const key=`att:${subjIdx}:${window.curDate||today()}:${code}`;
-  on ? await kvSet(key,{time:nowT()+" (يدوي)",by:sess.role}) : await kvDel(key); render();
+  if(on){ await kvDel(key.replace("att:","exc:")); await kvSet(key,{time:nowT()+" (يدوي)",by:sess.role}); } else await kvDel(key); render();
 }
 function exportPdf(){
   const r=window._rep; const w=window.open("","_blank");
@@ -390,6 +398,38 @@ function exportPdf(){
   <script>setTimeout(()=>print(),400)<\/script></body></html>`);
   w.document.close();
 }
+
+/* ============ وضع التحرير: كتل الصور والنصوص وغيرها ============ */
+function toggleEdit(){editMode=!editMode;localStorage.setItem("edit",editMode?"1":"0");render();}
+function pickImage(cb){const i=document.createElement("input");i.type="file";i.accept="image/*";i.onchange=async()=>{if(i.files[0])cb(await shrink(i.files[0]))};i.click();}
+async function setPhoto(kind,code){pickImage(async d=>{const k=kind+":"+code;const r=await kvGet(k);if(!r)return;r.photo=d;await kvSet(k,r);render();});}
+async function extras(app){
+  try{
+    if(EM()){
+      const d=document.createElement("div"); d.className="card";
+      d.innerHTML=`<h3>✎ وضع التحرير مفعّل</h3><div class="mut">يمكنك الآن إضافة الصور والنصوص وحذفها في أسفل كل صفحة، وتغيير صور الأعضاء، وحذف الحضور والغياب، وتغيير أسماء المواد.</div>
+      <div class="row" style="margin-top:8px"><input id="ttl" value="${esc(titles[page]||PAGES.find(x=>x[0]===page)[1])}"><button class="btn" onclick="saveTitle()">تغيير عنوان تبويب هذه الصفحة</button></div>`;
+      app.insertBefore(d,app.firstChild);
+    }
+    if(page==="subjects" && !sess) return;
+    const scope = (page==="subjects" && subjIdx!==null) ? "subject:"+subjIdx : page;
+    const bx=document.createElement("div"); bx.innerHTML=await blocksHtml(scope); app.appendChild(bx);
+  }catch(e){}
+}
+async function blocksHtml(scope){
+  const bl=(await kvGet("blocks:"+scope))||[];
+  let h=bl.map((b,i)=>`<div class="card">${b.type==="image"?`<img src="${b.data}" style="max-width:100%;border-radius:8px">`:`<div style="white-space:pre-wrap">${esc(b.data)}</div>`}${EM()?`<div class="row" style="margin-top:8px"><button class="btn" onclick="moveBlock('${scope}',${i},-1)">▲</button><button class="btn" onclick="moveBlock('${scope}',${i},1)">▼</button><button class="btn bad" onclick="delBlock('${scope}',${i})">حذف</button></div>`:""}</div>`).join("");
+  if(EM()) h+=`<div class="card"><h3>إضافة إلى هذه الصفحة</h3><div class="row"><input type="file" id="bimg" accept="image/*"><button class="btn" onclick="addBlockImg('${scope}')">إضافة صورة</button></div><div class="row"><input id="btxt" placeholder="اكتب نصًا"><button class="btn" onclick="addBlockTxt('${scope}')">إضافة نص</button></div></div>`;
+  return h;
+}
+async function addBlockImg(scope){const f=$("#bimg").files[0]; if(!f)return; const bl=(await kvGet("blocks:"+scope))||[]; bl.push({type:"image",data:await shrink(f,900)}); await kvSet("blocks:"+scope,bl); render();}
+async function addBlockTxt(scope){const t=$("#btxt").value.trim(); if(!t)return; const bl=(await kvGet("blocks:"+scope))||[]; bl.push({type:"text",data:t}); await kvSet("blocks:"+scope,bl); render();}
+async function delBlock(scope,i){if(!confirm("حذف هذا العنصر؟"))return; const bl=(await kvGet("blocks:"+scope))||[]; bl.splice(i,1); await kvSet("blocks:"+scope,bl); render();}
+async function moveBlock(scope,i,d){const bl=(await kvGet("blocks:"+scope))||[]; const j=i+d; if(j<0||j>=bl.length)return; [bl[i],bl[j]]=[bl[j],bl[i]]; await kvSet("blocks:"+scope,bl); render();}
+async function saveTitle(){titles[page]=$("#ttl").value.trim(); await kvSet("titles",titles); render();}
+async function renameHere(){const a=await getSubjects(); a[subjIdx]=$("#sname").value.trim()||a[subjIdx]; await kvSet("subjects",a); render();}
+async function removeDay(code){if(!confirm("حذف هذا الطالب من سجل هذا اليوم (حضورًا أو غيابًا)؟"))return; const d=window.curDate||today(); await kvDel(`att:${subjIdx}:${d}:${code}`); await kvSet(`exc:${subjIdx}:${d}:${code}`,{by:sess.role}); render();}
+async function restoreDay(code){const d=window.curDate||today(); await kvDel(`exc:${subjIdx}:${d}:${code}`); render();}
 
 render();
 </script>
