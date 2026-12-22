@@ -114,9 +114,10 @@ async function loadModels(){
   await faceapi.nets.faceRecognitionNet.loadFromUri(MODELS);
   modelsReady = true;
 }
+let facing="user";
 async function startCam(video){
   await loadModels();
-  stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"}});
+  stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}}});
   video.srcObject = stream; await video.play();
 }
 const detectAll = v=>faceapi.detectAllFaces(v,new faceapi.TinyFaceDetectorOptions({inputSize:416,scoreThreshold:0.5})).withFaceLandmarks().withFaceDescriptors();
@@ -282,7 +283,7 @@ async function pgStudents(box){
       <p class="mut">اجلب الطالب أمامك، اكتب اسمه الثلاثي والكود الذي أعطيته له، ثم ثبّت وجهه من الكاميرا.</p>
       <div class="row"><input id="n_name" placeholder="الاسم الثلاثي"><input id="n_code" placeholder="كود الطالب"><button class="btn pri" onclick="staffAddStudent()">إضافة وتثبيت الوجه</button></div><div id="n_msg"></div></div>`;
     if(tgt) html+=`<div class="card"><h2>تثبيت وجه: ${esc(tgt.value.name)}</h2>
-      <video id="cam" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="enroll()">فتح الكاميرا</button><button class="btn" onclick="window.enrollTarget=null;render()">إلغاء</button></div><div id="e_msg"></div></div>`;
+      <video id="cam" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="enroll()">فتح الكاميرا</button><button class="btn" onclick="switchCam()">🔄 تبديل الكاميرا</button><button class="btn" onclick="window.enrollTarget=null;render()">إلغاء</button></div><div id="e_msg"></div></div>`;
     html+=`<div class="card"><h2>الطلاب الأعضاء (${list.length})</h2>
     ${list.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div>${EM()?`<button class="btn" onclick="setPhoto('student','${esc(s.value.code)}')">تغيير الصورة</button>`:""}<button class="btn" onclick="window.enrollTarget='${esc(s.value.code)}';render()">${s.value.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</button>${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
     box.innerHTML=html; return;
@@ -298,7 +299,7 @@ async function pgStudents(box){
   html+=`<div class="card"><h2>بروفايلي</h2><div class="member"><img src="${s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.name)}</b><div class="${s.descriptor?"ok":"bad"}">${s.descriptor?"تم تثبيت وجهك ✔":"وجهك غير مثبّت بعد"}</div></div></div></div>
   <div class="card"><h2>${s.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</h2>
     <p class="mut">انظر للكاميرا بوضوح وبإضاءة جيدة ثم اضغط التقاط.</p>
-    <video id="cam" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="enroll()">فتح الكاميرا</button></div><div id="e_msg"></div></div>`;
+    <video id="cam" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="enroll()">فتح الكاميرا</button><button class="btn" onclick="switchCam()">🔄 تبديل الكاميرا</button></div><div id="e_msg"></div></div>`;
   box.innerHTML=html;
 }
 async function studentLogin(){
@@ -359,7 +360,7 @@ async function pgSubjects(box){
       <div class="row" style="margin-top:8px">
         <button class="btn pri" id="camBtn" onclick="attendCam()">👤 تسجيل فردي (كل طالب لوحده)</button>
         ${isStaff()?`<button class="btn pri" id="gBtn" onclick="groupMode()">👥 تسجيل جماعي (صورة واحدة)</button><button class="btn pri" id="gShot" onclick="groupShot()" style="display:none">📸 التقاط الصورة الآن</button>`:""}
-        <button class="btn bad" onclick="render()">⏹ إيقاف الكاميرا</button></div>
+        <button class="btn" onclick="switchCam()">🔄 تبديل الكاميرا (أمامية/خلفية)</button><button class="btn bad" onclick="render()">⏹ إيقاف الكاميرا</button></div>
       <div class="mut">الفردي: يتعرف على وجه واحد في كل مرة ويسجّل حضوره فورًا. الجماعي: صورة واحدة تجمع الطلاب ويُسجَّل لكل طالب حضوره بشكل منفصل. زر الإيقاف يغلق الكاميرا ويحدّث القائمة.</div>
       <div id="a_msg"></div><div id="g_out"></div></div>`;
   }
@@ -529,6 +530,22 @@ async function saveTitle(){titles[page]=$("#ttl").value.trim(); await kvSet("tit
 async function renameHere(){const a=await getSubjects(); a[subjIdx]=$("#sname").value.trim()||a[subjIdx]; await kvSet("subjects",a); render();}
 async function removeDay(code){if(!confirm("حذف هذا الطالب من سجل هذا اليوم (حضورًا أو غيابًا)؟"))return; const d=window.curDate||today(); await kvDel(`att:${subjIdx}:${d}:${code}`); await kvSet(`exc:${subjIdx}:${d}:${code}`,{by:sess.role}); render();}
 async function restoreDay(code){const d=window.curDate||today(); await kvDel(`exc:${subjIdx}:${d}:${code}`); render();}
+
+async function switchCam(){
+  const v=$("#cam"); if(!v) return;
+  facing = facing==="user" ? "environment" : "user";
+  const msg=$("#a_msg")||$("#e_msg");
+  if(!stream){ if(msg) toast(msg,"سيتم استخدام الكاميرا "+(facing==="user"?"الأمامية":"الخلفية")+" عند فتح الكاميرا","ok"); return; }
+  try{
+    stream.getTracks().forEach(t=>t.stop()); stream=null;
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}}});
+    v.srcObject = stream; await v.play();
+    if(msg) toast(msg,"تم التبديل إلى الكاميرا "+(facing==="user"?"الأمامية":"الخلفية"),"ok");
+  }catch(e){
+    facing = facing==="user" ? "environment" : "user";
+    if(msg) toast(msg,"تعذّر التبديل: "+e.message,"bad");
+  }
+}
 
 render();
 </script>
