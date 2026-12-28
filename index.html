@@ -155,7 +155,16 @@ async function render(){
   await extras(app);
 }
 function go(p){page=p;subjIdx=null;render();}
-function logout(){setSess(null);render();}
+// يعلّم سجل الأستاذ/الطالب: خارج أو داخل (بدون حذف بياناته)
+async function setLoggedOut(key,out){const r=await kvGet(key); if(!r)return; if(out) r.loggedOut=true; else delete r.loggedOut; await kvSet(key,r);}
+const members = list=>list.filter(x=>!x.value.loggedOut);
+async function logout(){
+  if(isTeacher()||isStudent()){
+    try{ await setLoggedOut(sess.role+":"+sess.code,true); }
+    catch(e){ alert("تعذّر تسجيل الخروج، تأكد من الإنترنت وحاول مرة أخرى."); return; }
+  }
+  setSess(null); me=null; editMode=false; localStorage.removeItem("edit"); window.enrollTarget=null; page="owner"; subjIdx=null; render();
+}
 
 /* ================= صفحة الأونر ================= */
 async function pgOwner(box){
@@ -192,11 +201,11 @@ async function adminHtml(owner){
   </div>
 
   <div class="card"><h2>الأساتذة وصلاحياتهم (${teachers.length})</h2>
-    ${teachers.map(t=>`<div class="member" style="align-items:flex-start"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b> <span class="mut" dir="ltr">${esc(t.value.code)}</span> ${owner?`<select style="width:auto;margin:0 6px" onchange="setTeacherSubject('${esc(t.value.code)}',this.value)"><option value="">بدون مادة</option>${subs.map((x,i)=>`<option value="${i}" ${(codes.find(c=>c.key==="code:"+t.value.code)||{value:{}}).value.subject===i?"selected":""}>${esc(x)}</option>`).join("")}</select>`:""}<div>${perms.map(p=>`<label class="chk"><input type="checkbox" ${(t.value.perms||[]).includes(p.key.slice(5))?"checked":""} onchange="togglePerm('${esc(t.value.code)}','${esc(p.key.slice(5))}',this.checked)">${esc(p.key.slice(5))}</label>`).join("")||'<span class="mut">أضف صلاحيات أولًا.</span>'}</div></div>${owner?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي أستاذ بعد.</div>'}
+    ${teachers.map(t=>`<div class="member" style="align-items:flex-start"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b> ${t.value.loggedOut?'<span class="tag bad">سجّل خروجه</span> ':""}<span class="mut" dir="ltr">${esc(t.value.code)}</span> ${owner?`<select style="width:auto;margin:0 6px" onchange="setTeacherSubject('${esc(t.value.code)}',this.value)"><option value="">بدون مادة</option>${subs.map((x,i)=>`<option value="${i}" ${(codes.find(c=>c.key==="code:"+t.value.code)||{value:{}}).value.subject===i?"selected":""}>${esc(x)}</option>`).join("")}</select>`:""}<div>${perms.map(p=>`<label class="chk"><input type="checkbox" ${(t.value.perms||[]).includes(p.key.slice(5))?"checked":""} onchange="togglePerm('${esc(t.value.code)}','${esc(p.key.slice(5))}',this.checked)">${esc(p.key.slice(5))}</label>`).join("")||'<span class="mut">أضف صلاحيات أولًا.</span>'}</div></div>${owner?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي أستاذ بعد.</div>'}
   </div>
 
   <div class="card"><h2>الطلاب (${students.length})</h2>
-    ${students.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت":"الوجه غير مثبّت"}</div></div><button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button></div>`).join("")||'<div class="mut">لا يوجد طلاب.</div>'}
+    ${students.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b>${s.value.loggedOut?' <span class="tag bad">سجّل خروجه</span>':""}<div class="mut">${s.value.descriptor?"الوجه مثبّت":"الوجه غير مثبّت"}</div></div><button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button></div>`).join("")||'<div class="mut">لا يوجد طلاب.</div>'}
   </div>
 
   <div class="card"><h2>أسماء المواد</h2>
@@ -253,7 +262,7 @@ async function pgTeachers(box){
       <button class="btn pri" onclick="teacherLogin()">دخول</button><div id="t_msg"></div></div>`;
     return;
   }
-  const teachers = await kvList("teacher:");
+  const teachers = members(await kvList("teacher:"));
   let mine="";
   if(isTeacher()){
     mine=`<div class="card"><h2>بروفايلي</h2><div class="member"><img src="${me.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(me.name)}</b><div>${(me.perms||[]).map(p=>`<span class="tag" dir="ltr">${esc(p)}</span>`).join("")||'<span class="mut">بدون صلاحيات إضافية</span>'}</div></div></div>
@@ -272,6 +281,7 @@ async function teacherLogin(){
   let t=await kvGet("teacher:"+code);
   if(t && t.name!==name) return toast($("#t_msg"),"هذا الكود مسجّل باسم آخر","bad");
   if(!t){ t={name,code,photo:"",perms:[],joined:today()}; await kvSet("teacher:"+code,t); c.used=true; await kvSet("code:"+code,c); }
+  await setLoggedOut("teacher:"+code,false);
   setSess({role:"teacher",name,code}); render();
 }
 async function teacherPhoto(){const f=$("#t_photo").files[0]; if(!f)return; me.photo=await shrink(f); await kvSet("teacher:"+me.code,me); render();}
@@ -282,13 +292,14 @@ async function pgStudents(box){
   if(isStaff()){
     const list=await kvList("student:");
     const tgt=window.enrollTarget?list.find(x=>x.value.code===window.enrollTarget):null;
+    const active=members(list);
     html+=`<div class="card"><h2>إضافة طالب وتسجيله</h2>
       <p class="mut">اجلب الطالب أمامك، اكتب اسمه الثلاثي والكود الذي أعطيته له، ثم ثبّت وجهه من الكاميرا.</p>
       <div class="row"><input id="n_name" placeholder="الاسم الثلاثي"><input id="n_code" placeholder="كود الطالب"><button class="btn pri" onclick="staffAddStudent()">إضافة وتثبيت الوجه</button></div><div id="n_msg"></div></div>`;
     if(tgt) html+=`<div class="card"><h2>تثبيت وجه: ${esc(tgt.value.name)}</h2>
       <video id="cam" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="enroll()">فتح الكاميرا</button><button class="btn" onclick="switchCam()">🔄 تبديل الكاميرا</button><button class="btn" onclick="window.enrollTarget=null;render()">إلغاء</button></div><div id="e_msg"></div></div>`;
-    html+=`<div class="card"><h2>الطلاب الأعضاء (${list.length})</h2>
-    ${list.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div>${EM()?`<button class="btn" onclick="setPhoto('student','${esc(s.value.code)}')">تغيير الصورة</button>`:""}<button class="btn" onclick="window.enrollTarget='${esc(s.value.code)}';render()">${s.value.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</button>${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
+    html+=`<div class="card"><h2>الطلاب الأعضاء (${active.length})</h2>
+    ${active.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div>${EM()?`<button class="btn" onclick="setPhoto('student','${esc(s.value.code)}')">تغيير الصورة</button>`:""}<button class="btn" onclick="window.enrollTarget='${esc(s.value.code)}';render()">${s.value.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</button>${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
     box.innerHTML=html; return;
   }
   if(!isStudent()){
@@ -315,6 +326,7 @@ async function studentLogin(){
   let s=await kvGet("student:"+code);
   if(s && s.name!==name) return toast($("#s_msg"),"هذا الكود مسجّل باسم آخر","bad");
   if(!s){ s={name,code,photo:"",descriptor:null,joined:today()}; await kvSet("student:"+code,s); c.used=true; await kvSet("code:"+code,c); }
+  await setLoggedOut("student:"+code,false);
   setSess({role:"student",name,code}); render();
 }
 async function staffAddStudent(){
