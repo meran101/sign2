@@ -129,7 +129,8 @@ async function refreshMe(){
   me = null;
   if(isTeacher()){
     me = await kvGet("teacher:"+sess.code);
-    if(!me){ setSess(null); alert("تم إنهاء جلستك من قبل الأونر."); }
+    if(me&&me.loggedOut){ setSess(null); me=null; }
+    else if(!me){ setSess(null); alert("تم إنهاء جلستك من قبل الأونر."); }
     else { const c=await kvGet("code:"+sess.code); me.subject=(c&&c.subject!=null)?c.subject:null; }
   }
 }
@@ -238,6 +239,10 @@ async function togglePerm(code,p,on){
   const t=await kvGet("teacher:"+code); if(!t)return;
   const s=new Set(t.perms||[]); on?s.add(p):s.delete(p); t.perms=[...s]; await kvSet("teacher:"+code,t);
 }
+async function forceLogout(kind,code){
+  if(!isOwner())return; if(!confirm("تسجيل خروج هذا العضو؟ كوده يبقى صالحًا للدخول من جديد."))return;
+  await setLoggedOut(kind+":"+code,true); render();
+}
 async function kick(code){
   if(!isOwner())return; if(!confirm("طرد هذا الأستاذ؟ يبقى كوده محفوظًا لكنه يصبح محظورًا."))return;
   await kvDel("teacher:"+code);
@@ -270,7 +275,7 @@ async function pgTeachers(box){
     ${can("upload_images")?`<div class="row"><input type="file" id="t_photo" accept="image/*"><button class="btn" onclick="teacherPhoto()">تغيير الصورة</button></div>`:'<div class="mut">ليست لديك صلاحية رفع الصور.</div>'}</div>`;
   }
   box.innerHTML=mine+`<div class="card"><h2>الأساتذة الأعضاء (${teachers.length})</h2>
-    ${teachers.map(t=>`<div class="member"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b></div>${EM()?`<button class="btn" onclick="setPhoto('teacher','${esc(t.value.code)}')">تغيير الصورة</button>`:""}${isOwner()?`<button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لا يوجد أساتذة.</div>'}</div>`
+    ${teachers.map(t=>`<div class="member"><img src="${t.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(t.value.name)}</b></div>${EM()?`<button class="btn" onclick="setPhoto('teacher','${esc(t.value.code)}')">تغيير الصورة</button>`:""}${isOwner()?`<button class="btn" onclick="forceLogout('teacher','${esc(t.value.code)}')">تسجيل خروجه</button><button class="btn bad" onclick="kick('${esc(t.value.code)}')">طرد</button>`:""}</div>`).join("")||'<div class="mut">لا يوجد أساتذة.</div>'}</div>`
 }
 async function teacherLogin(){
   const name=$("#t_name").value.trim(), code=$("#t_code").value.trim();
@@ -301,7 +306,7 @@ async function pgStudents(box){
     if(tgt) html+=`<div class="card"><h2>تثبيت وجه: ${esc(tgt.value.name)}</h2>
       <video id="cam" playsinline muted></video><div class="row" style="margin-top:8px"><button class="btn pri" id="camBtn" onclick="enroll()">فتح الكاميرا</button><button class="btn" onclick="switchCam()">🔄 تبديل الكاميرا</button><button class="btn" onclick="window.enrollTarget=null;render()">إلغاء</button></div><div id="e_msg"></div></div>`;
     html+=`<div class="card"><h2>الطلاب الأعضاء (${active.length})</h2>
-    ${active.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div>${EM()?`<button class="btn" onclick="setPhoto('student','${esc(s.value.code)}')">تغيير الصورة</button>`:""}<button class="btn" onclick="window.enrollTarget='${esc(s.value.code)}';render()">${s.value.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</button>${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
+    ${active.map(s=>`<div class="member"><img src="${s.value.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.value.name)}</b><div class="mut">${s.value.descriptor?"الوجه مثبّت ✔":"الوجه غير مثبّت"}</div></div>${EM()?`<button class="btn" onclick="setPhoto('student','${esc(s.value.code)}')">تغيير الصورة</button>`:""}<button class="btn" onclick="window.enrollTarget='${esc(s.value.code)}';render()">${s.value.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</button>${isOwner()?`<button class="btn" onclick="forceLogout('student','${esc(s.value.code)}')">تسجيل خروجه</button>`:""}${can("manage_students")?`<button class="btn bad" onclick="delStudent('${esc(s.value.code)}')">حذف</button>`:""}</div>`).join("")||'<div class="mut">لم يسجّل أي طالب بعد.</div>'}</div>`;
     box.innerHTML=html; return;
   }
   if(!isStudent()){
@@ -311,7 +316,7 @@ async function pgStudents(box){
     box.innerHTML=html; return;
   }
   const s=await kvGet("student:"+sess.code);
-  if(!s){ setSess(null); return render(); }
+  if(!s||s.loggedOut){ setSess(null); return render(); }
   html+=`<div class="card"><h2>بروفايلي</h2><div class="member"><img src="${s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(s.name)}</b><div class="${s.descriptor?"ok":"bad"}">${s.descriptor?"تم تثبيت وجهك ✔":"وجهك غير مثبّت بعد"}</div></div></div></div>
   <div class="card"><h2>${s.descriptor?"إعادة تثبيت الوجه":"تثبيت الوجه"}</h2>
     <p class="mut">انظر للكاميرا بوضوح وبإضاءة جيدة ثم اضغط التقاط.</p>
@@ -587,7 +592,7 @@ async function liveRefresh(){
   try{
     if(isTeacher()){
       const t=await kvGet("teacher:"+sess.code);
-      if(!t){ await render(); return; }
+      if(!t||t.loggedOut){ await render(); return; }
       const c=await kvGet("code:"+sess.code); t.subject=(c&&c.subject!=null)?c.subject:null;
       if(t.subject!==(me&&me.subject)){ await render(); return; }
       me=t;
