@@ -254,7 +254,7 @@ async function unblockCode(code){ if(!isOwner())return; const c=await kvGet("cod
 async function delStudent(code){
   if(!confirm("حذف الطالب وبياناته؟"))return;
   await kvDel("student:"+code); { const c=await kvGet("code:"+code); if(c){ c.used=false; await kvSet("code:"+code,c); } }
-  for(const pre of ["att:","exc:"]) for(const a of await kvList(pre)) if(a.key.endsWith(":"+code)) await kvDel(a.key);
+  for(const pre of ["att:","exc:","leave:"]) for(const a of await kvList(pre)) if(a.key.endsWith(":"+code)) await kvDel(a.key);
   render();
 }
 async function getSubjects(){return (await kvGet("subjects"))||DEFAULT_SUBJECTS;}
@@ -390,11 +390,13 @@ async function pgSubjects(box){
     const students=(await kvList("student:")).map(x=>x.value);
     const att=await kvList(`att:${subjIdx}:${date}:`);
     const excl=new Set((await kvList(`exc:${subjIdx}:${date}:`)).map(a=>a.key.split(":").slice(3).join(":")));
+    const leave=new Set((await kvList(`leave:${subjIdx}:${date}:`)).map(a=>a.key.split(":").slice(3).join(":")));
     const present=new Map(att.map(a=>[a.key.split(":").slice(3).join(":"),a.value]));
-    const P=students.filter(s=>present.has(s.code)&&!excl.has(s.code)), A=students.filter(s=>!present.has(s.code)&&!excl.has(s.code)), X=students.filter(s=>excl.has(s.code));
+    const L=students.filter(s=>leave.has(s.code)&&!excl.has(s.code)), P=students.filter(s=>present.has(s.code)&&!leave.has(s.code)&&!excl.has(s.code)), A=students.filter(s=>!present.has(s.code)&&!leave.has(s.code)&&!excl.has(s.code)), X=students.filter(s=>excl.has(s.code));
     const edit=can("edit_attendance");
     const ph=s=>s.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw=";
-    const row=(s,isP)=>`<div class="member"><img src="${ph(s)}"><div class="grow"><b>${esc(s.name)}</b>${isP?`<div class="ok" dir="ltr" style="text-align:right">وقت التسجيل: ${esc(present.get(s.code).time||"—")}</div>`:""}</div>${edit?`<button class="btn" onclick="markManual('${esc(s.code)}',${isP?"false":"true"})">${isP?"اجعله غائبًا":"اجعله حاضرًا"}</button><button class="btn bad" onclick="removeDay('${esc(s.code)}')">🗑 حذف</button>`:""}</div>`;
+    const move=(s,to,label)=>`<button class="btn" onclick="setStatus('${esc(s.code)}','${to}')">${label}</button>`;
+    const row=(s,st)=>`<div class="member" style="flex-wrap:wrap"><img src="${ph(s)}"><div class="grow"><b>${esc(s.name)}</b>${st==="p"?`<div class="ok" dir="ltr" style="text-align:right">وقت التسجيل: ${esc(present.get(s.code).time||"—")}</div>`:""}</div>${edit?`${st!=="p"?move(s,"p","اجعله حاضرًا"):""}${st!=="a"?move(s,"a","اجعله غائبًا"):""}${st!=="l"?move(s,"l","اجعله مجازًا"):""}<button class="btn bad" onclick="removeDay('${esc(s.code)}')">🗑 حذف</button>`:""}</div>`;
     if(edit){
       const notYet=students.filter(x=>!present.has(x.code));
       html+=`<div class="card"><h3>تسجيل حضور طالب بنفسي</h3>
@@ -403,13 +405,15 @@ async function pgSubjects(box){
         <button class="btn" onclick="markAll()">تسجيل حضور الكل</button></div><div class="mut">يُسجَّل الحضور بالوقت الفعلي للضغط.</div></div>`;
     }
     html+=`<div class="card"><div class="row"><h3 style="flex:1">سجل ${date}</h3>${can("export_pdf")?`<button class="btn pri" onclick="exportPdf()">رفع/تصدير PDF</button>`:""}</div>
-      <h3 class="ok">الحاضرون (${P.length})</h3>${P.map(s=>row(s,true)).join("")||'<div class="mut">لا أحد.</div>'}
+      <h3 class="ok">الحاضرون (${P.length})</h3>${P.map(s=>row(s,"p")).join("")||'<div class="mut">لا أحد.</div>'}
       <hr class="divider">
-      <h3 class="bad">الغائبون (${A.length})</h3>${A.map(s=>row(s,false)).join("")||'<div class="mut">لا أحد.</div>'}
+      <h3 class="bad">الغائبون (${A.length})</h3>${A.map(s=>row(s,"a")).join("")||'<div class="mut">لا أحد.</div>'}
+      <hr class="divider">
+      <h3>المجازون (${L.length})</h3>${L.map(s=>row(s,"l")).join("")||'<div class="mut">لا أحد.</div>'}
       ${edit&&X.length?`<hr class="divider"><h3 class="mut">المحذوفون من سجل هذا اليوم (${X.length})</h3>${X.map(s=>`<div class="member"><img src="${ph(s)}"><div class="grow"><b>${esc(s.name)}</b></div><button class="btn" onclick="restoreDay('${esc(s.code)}')">استرجاع</button></div>`).join("")}`:""}</div>`;
     const gp=(await kvList(`gphoto:${subjIdx}:${date}:`)).sort((a,b)=>a.key<b.key?-1:1);
     if(gp.length) html+=`<div class="card"><h3>الصور الجماعية لهذا اليوم (${gp.length})</h3>${gp.map(g=>`<div style="margin-bottom:12px"><img src="${g.value.url}" style="max-width:100%;border-radius:8px"><div class="mut" dir="ltr" style="text-align:right">${esc(g.value.time)} — ${g.value.count} طالب</div>${edit?`<button class="btn bad" onclick="delGroupPhoto('${esc(g.key)}')">حذف الصورة</button>`:""}</div>`).join("")}</div>`;
-    window._rep={subject:subs[subjIdx],date,P:P.map(s=>({n:s.name,t:present.get(s.code).time||"—"})),A:A.map(s=>({n:s.name}))};
+    window._rep={subject:subs[subjIdx],date,P:P.map(s=>({n:s.name,t:present.get(s.code).time||"—"})),A:A.map(s=>({n:s.name})),L:L.map(s=>({n:s.name}))};
   }
   box.innerHTML=html;
 }
@@ -433,7 +437,7 @@ async function attendCam(){
           if(isStudent() && best.code!==sess.code){ unknown++; continue; }
           if(done.has(best.code)) continue; done.add(best.code);
           const key=`att:${subjIdx}:${date}:${best.code}`;
-          await kvDel(key.replace("att:","exc:"));
+          await kvDel(key.replace("att:","exc:")); if(isStaff()) await kvDel(key.replace("att:","leave:"));
           if(!(await kvGet(key))) await kvSet(key,{time:nowT(),by:sess.role});
           toast(m,"✔ "+nowT()+" — تم تسجيل حضور: "+best.name,"ok",0);
           liveRefresh();
@@ -480,7 +484,7 @@ async function groupShot(){
     for(const [code,h] of hits){
       const key=`att:${subjIdx}:${date}:${code}`;
       const old=await kvGet(key);
-      await kvDel(key.replace("att:","exc:"));
+      await kvDel(key.replace("att:","exc:")); await kvDel(key.replace("att:","leave:"));
       if(old) rows.push({name:h.s.name,status:"مسجَّل مسبقًا",time:old.time||"—",old:true});
       else { await kvSet(key,{time,by:sess.role,via:"group"}); rows.push({name:h.s.name,status:"حاضر",time,old:false}); }
     }
@@ -497,18 +501,24 @@ async function groupShot(){
     liveRefresh();
   }catch(e){ toast(m,"تعذّر التقاط الصورة: "+e.message,"bad"); if(b) b.disabled=false; }
 }
-async function markPicked(){const c=$("#pick").value; if(!c)return; await markManual(c,true);}
+async function markPicked(){const c=$("#pick").value; if(!c)return; await setStatus(c,"p");}
 async function markAll(){
   if(!confirm("تسجيل حضور كل الطلاب الذين لم يسجّلوا بعد؟"))return;
   const d=window.curDate||today();
   const students=(await kvList("student:")).map(x=>x.value);
   const att=new Set((await kvList(`att:${subjIdx}:${d}:`)).map(a=>a.key.split(":").slice(3).join(":")));
-  for(const st of students) if(!att.has(st.code)){ await kvDel(`exc:${subjIdx}:${d}:${st.code}`); await kvSet(`att:${subjIdx}:${d}:${st.code}`,{time:nowT()+" (يدوي)",by:sess.role}); }
+  const lv=new Set((await kvList(`leave:${subjIdx}:${d}:`)).map(a=>a.key.split(":").slice(3).join(":")));
+  for(const st of students) if(!att.has(st.code)&&!lv.has(st.code)){ await kvDel(`exc:${subjIdx}:${d}:${st.code}`); await kvSet(`att:${subjIdx}:${d}:${st.code}`,{time:nowT()+" (يدوي)",by:sess.role}); }
   render();
 }
-async function markManual(code,on){
-  const key=`att:${subjIdx}:${window.curDate||today()}:${code}`;
-  if(on){ await kvDel(key.replace("att:","exc:")); await kvSet(key,{time:nowT()+" (يدوي)",by:sess.role}); } else await kvDel(key); render();
+// st: p حاضر، a غائب، l مجاز
+async function setStatus(code,st){
+  if(!can("edit_attendance"))return;
+  const id=`${subjIdx}:${window.curDate||today()}:${code}`;
+  await kvDel("exc:"+id);
+  if(st==="p"){ await kvDel("leave:"+id); await kvSet("att:"+id,{time:nowT()+" (يدوي)",by:sess.role}); }
+  else { await kvDel("att:"+id); if(st==="l") await kvSet("leave:"+id,{by:sess.role}); else await kvDel("leave:"+id); }
+  render();
 }
 function exportPdf(){
   const r=window._rep; const w=window.open("","_blank");
@@ -518,7 +528,8 @@ function exportPdf(){
   w.document.write(`<html dir="rtl"><head><meta charset="utf-8"><title>حضور ${esc(r.subject)} ${r.date}</title><style>body{font-family:Tahoma,Arial;padding:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:6px;text-align:right}th{background:#eee}hr{border:0;border-top:3px dashed #555;margin:24px 0}.m{color:#555;font-size:13px}</style></head><body>
   <h2>${esc(r.subject)} — ${r.date}</h2><div class="m">وقت تصدير الملف: <span dir="ltr">${printed}</span></div>
   <h3>الحاضرون (${r.P.length})</h3><table><tr><th>#</th><th>الاسم</th><th>وقت تسجيل الحضور (ساعة:دقيقة:ثانية)</th></tr>${P}</table><hr>
-  <h3>الغائبون (${r.A.length})</h3><table><tr><th>#</th><th>الاسم</th></tr>${A}</table>
+  <h3>الغائبون (${r.A.length})</h3><table><tr><th>#</th><th>الاسم</th></tr>${A}</table><hr>
+  <h3>المجازون (${r.L.length})</h3><table><tr><th>#</th><th>الاسم</th></tr>${r.L.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.n)}</td></tr>`).join("")}</table>
   <script>setTimeout(()=>print(),400)<\/script></body></html>`);
   w.document.close();
 }
@@ -552,7 +563,7 @@ async function delBlock(scope,i){if(!confirm("حذف هذا العنصر؟"))ret
 async function moveBlock(scope,i,d){const bl=(await kvGet("blocks:"+scope))||[]; const j=i+d; if(j<0||j>=bl.length)return; [bl[i],bl[j]]=[bl[j],bl[i]]; await kvSet("blocks:"+scope,bl); render();}
 async function saveTitle(){titles[page]=$("#ttl").value.trim(); await kvSet("titles",titles); render();}
 async function renameHere(){const a=await getSubjects(); a[subjIdx]=$("#sname").value.trim()||a[subjIdx]; await kvSet("subjects",a); render();}
-async function removeDay(code){if(!confirm("حذف هذا الطالب من سجل هذا اليوم (حضورًا أو غيابًا)؟"))return; const d=window.curDate||today(); await kvDel(`att:${subjIdx}:${d}:${code}`); await kvSet(`exc:${subjIdx}:${d}:${code}`,{by:sess.role}); render();}
+async function removeDay(code){if(!confirm("حذف هذا الطالب من سجل هذا اليوم (حضورًا أو غيابًا)؟"))return; const d=window.curDate||today(); await kvDel(`att:${subjIdx}:${d}:${code}`); await kvDel(`leave:${subjIdx}:${d}:${code}`); await kvSet(`exc:${subjIdx}:${d}:${code}`,{by:sess.role}); render();}
 async function restoreDay(code){const d=window.curDate||today(); await kvDel(`exc:${subjIdx}:${d}:${code}`); render();}
 
 async function switchCam(){
@@ -576,7 +587,7 @@ let liveBox=null, renderGen=0, liveBusy=false, liveAgain=false, liveSig=null, li
 // فحص خفيف: نجلب المفاتيح فقط (بدون الصور) لمعرفة هل أضيف أو حذف شيء
 async function liveKeys(){
   const pre=["student:","teacher:","code:","perm:"];
-  if(page==="subjects" && subjIdx!==null){ const d=isStaff()?(window.curDate||today()):today(); pre.push(`att:${subjIdx}:${d}:`,`exc:${subjIdx}:${d}:`,`gphoto:${subjIdx}:${d}:`); }
+  if(page==="subjects" && subjIdx!==null){ const d=isStaff()?(window.curDate||today()):today(); pre.push(`att:${subjIdx}:${d}:`,`exc:${subjIdx}:${d}:`,`leave:${subjIdx}:${d}:`,`gphoto:${subjIdx}:${d}:`); }
   const res=await Promise.all(pre.map(async p=> online ? await api("GET","?select=key&order=key&key=like."+encodeURIComponent(p+"*")) : (await kvList(p)).sort((a,b)=>a.key<b.key?-1:1)));
   return res.flat().map(x=>x.key).join("|");
 }
