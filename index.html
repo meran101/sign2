@@ -179,8 +179,8 @@ async function pgOwner(box){
 async function adminHtml(owner){
   const subs=await getSubjects();
   const prof = (await kvGet("owner:profile"))||{name:sess.name,photo:""};
-  const codes = await kvList("code:"), perms = await kvList("perm:"), teachers = await kvList("teacher:");
-  const students = await kvList("student:");
+  const codes = await kvList("code:"), perms = await kvList("perm:"), teachers = members(await kvList("teacher:"));
+  const students = members(await kvList("student:"));
   return `
   ${owner?`<div class="card"><h2>البروفايل</h2>
     <div class="member"><img src="${prof.photo||"data:image/gif;base64,R0lGODlhAQABAAAAACw="}"><div class="grow"><b>${esc(prof.name)}</b><div class="mut">الأونر — تحكم كامل</div></div></div>
@@ -191,7 +191,7 @@ async function adminHtml(owner){
     <div class="row"><input id="c_name" placeholder="اسم صاحب الكود"><input id="c_val" placeholder="اكتب الكود بنفسك"><select id="c_type"><option value="teacher">كود أستاذ</option><option value="student">كود طالب</option></select><select id="c_sub"><option value="">مادة الأستاذ...</option>${subs.map((x,i)=>`<option value="${i}">${esc(x)}</option>`).join("")}</select><button class="btn pri" onclick="addCode()">إضافة</button></div>
     <div id="c_msg"></div>
     <h3>الكودات الحالية (${codes.length})</h3>
-    ${codes.map(c=>`<div class="member"><div class="grow">${c.value.name?`<b>${esc(c.value.name)}</b> — `:""}<b dir="ltr">${esc(c.key.slice(5))}</b> <span class="tag">${c.value.type==="teacher"?"أستاذ":"طالب"}</span>${c.value.type==="teacher"?`<span class="tag">${c.value.subject!=null&&subs[c.value.subject]!==undefined?esc(subs[c.value.subject]):"بدون مادة"}</span>`:""} <span class="mut">${c.value.used?"مستخدم":"غير مستخدم"}</span>${c.value.blocked?' <span class="tag bad">محظور</span>':""}</div>${owner?`${c.value.blocked?`<button class="btn" onclick="unblockCode('${esc(c.key.slice(5))}')">إلغاء الحظر</button>`:""}<button class="btn bad" onclick="delCode('${esc(c.key.slice(5))}')">حذف الكود</button>`:""}</div>`).join("")||'<div class="mut">لا توجد كودات.</div>'}
+    ${codes.map(c=>`<div class="member"><div class="grow">${c.value.name?`<b>${esc(c.value.name)}</b> — `:""}<b dir="ltr">${esc(c.key.slice(5))}</b> <span class="tag">${c.value.type==="teacher"?"أستاذ":"طالب"}</span>${c.value.type==="teacher"?`<span class="tag">${c.value.subject!=null&&subs[c.value.subject]!==undefined?esc(subs[c.value.subject]):"بدون مادة"}</span>`:""} <span class="mut">${c.value.used&&[...teachers,...students].some(m=>m.value.code===c.key.slice(5))?"مستخدم":"غير مستخدم"}</span>${c.value.blocked?' <span class="tag bad">محظور</span>':""}</div>${owner?`${c.value.blocked?`<button class="btn" onclick="unblockCode('${esc(c.key.slice(5))}')">إلغاء الحظر</button>`:""}<button class="btn bad" onclick="delCode('${esc(c.key.slice(5))}')">حذف الكود</button>`:""}</div>`).join("")||'<div class="mut">لا توجد كودات.</div>'}
   </div>
 
   <div class="card"><h2>الصلاحيات</h2>
@@ -217,6 +217,7 @@ async function ownerLogin(){
   if(!name||!code) return toast($("#o_msg"),"أدخل الاسم والكود","bad");
   if(CONFIG.OWNER_CODE_HASH!==await sha(code)) return toast($("#o_msg"),"الكود غير صحيح","bad");
   const p=await kvGet("owner:profile"); if(!p) await kvSet("owner:profile",{name,photo:""});
+  if(isStudent()) await setLoggedOut("student:"+sess.code,true);
   setSess({role:"owner",name,code:"owner"}); render();
 }
 async function ownerPhoto(){const f=$("#o_photo").files[0]; if(!f)return; const p=(await kvGet("owner:profile"))||{name:sess.name}; p.photo=await shrink(f); await kvSet("owner:profile",p); render();}
@@ -281,6 +282,7 @@ async function teacherLogin(){
   let t=await kvGet("teacher:"+code);
   if(t && t.name!==name) return toast($("#t_msg"),"هذا الكود مسجّل باسم آخر","bad");
   if(!t){ t={name,code,photo:"",perms:[],joined:today()}; await kvSet("teacher:"+code,t); c.used=true; await kvSet("code:"+code,c); }
+  if(isStudent()) await setLoggedOut("student:"+sess.code,true);
   await setLoggedOut("teacher:"+code,false);
   setSess({role:"teacher",name,code}); render();
 }
