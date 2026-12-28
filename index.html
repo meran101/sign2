@@ -134,6 +134,7 @@ async function refreshMe(){
   }
 }
 async function render(){
+  renderGen++; liveSig=null; liveBox=null;
   stopCam();
   await refreshMe();
   titles=(await kvGet("titles"))||{};
@@ -143,12 +144,14 @@ async function render(){
   const app=$("#app");
   app.innerHTML = online ? "" : `<div class="msg">⚠ وضع تجريبي محلي: البيانات تُحفظ في هذا المتصفح فقط. اربط Supabase في ملف الإعدادات ليعمل الموقع بين الأجهزة.</div>`;
   const box=document.createElement("div"); app.appendChild(box);
+  const myGen=renderGen;
   try{
     if(page==="owner") await pgOwner(box);
     else if(page==="teachers") await pgTeachers(box);
     else if(page==="students") await pgStudents(box);
     else await pgSubjects(box);
   }catch(e){ box.innerHTML=`<div class="msg bad">خطأ: ${esc(e.message)}</div>`; }
+  if(myGen===renderGen) liveBox=box;
   await extras(app);
 }
 function go(p){page=p;subjIdx=null;render();}
@@ -361,7 +364,7 @@ async function pgSubjects(box){
         <button class="btn pri" id="camBtn" onclick="attendCam()">👤 تسجيل فردي (كل طالب لوحده)</button>
         ${isStaff()?`<button class="btn pri" id="gBtn" onclick="groupMode()">👥 تسجيل جماعي (صورة واحدة)</button><button class="btn pri" id="gShot" onclick="groupShot()" style="display:none">📸 التقاط الصورة الآن</button>`:""}
         <button class="btn" onclick="switchCam()">🔄 تبديل الكاميرا (أمامية/خلفية)</button><button class="btn bad" onclick="render()">⏹ إيقاف الكاميرا</button></div>
-      <div class="mut">الفردي: يتعرف على وجه واحد في كل مرة ويسجّل حضوره فورًا. الجماعي: صورة واحدة تجمع الطلاب ويُسجَّل لكل طالب حضوره بشكل منفصل. زر الإيقاف يغلق الكاميرا ويحدّث القائمة.</div>
+      <div class="mut">الفردي: يتعرف على وجه واحد في كل مرة ويسجّل حضوره فورًا. الجماعي: صورة واحدة تجمع الطلاب ويُسجَّل لكل طالب حضوره بشكل منفصل. القائمة تتحدّث تلقائيًا، وزر الإيقاف يغلق الكاميرا.</div>
       <div id="a_msg"></div><div id="g_out"></div></div>`;
   }
   if(isStaff()){
@@ -414,6 +417,7 @@ async function attendCam(){
           await kvDel(key.replace("att:","exc:"));
           if(!(await kvGet(key))) await kvSet(key,{time:nowT(),by:sess.role});
           toast(m,"✔ "+nowT()+" — تم تسجيل حضور: "+best.name,"ok",0);
+          liveRefresh();
           if(isStudent()){ stopCam(); b.textContent="تم التسجيل"; return; }
         }
         if(unknown && Date.now()-lastWarn>5000){ lastWarn=Date.now(); toast(m,"وجه غير معروف أو غير مطابق ("+unknown+")","bad"); }
@@ -469,8 +473,9 @@ async function groupShot(){
       <h3 style="margin-top:10px">نتيجة الصورة الجماعية — <span dir="ltr">${time}</span></h3>
       <div>وجوه ملتقطة: ${faces.length} — تم التعرف على: <b class="ok">${hits.size}</b>${unknown?` — غير معروف: <b class="bad">${unknown}</b>`:""}</div>
       ${rows.map(r=>`<div class="member"><div class="grow"><b>${esc(r.name)}</b></div><span class="${r.old?"mut":"ok"}">${r.status}</span><span class="mut" dir="ltr">${esc(r.time)}</span></div>`).join("")||'<div class="mut">لم يتم التعرف على أي طالب.</div>'}
-      <div class="mut">يمكنك التقاط صورة أخرى لمن لم يظهر، أو اضغط «إيقاف الكاميرا وتحديث القائمة» لرؤية الحاضرين والغائبين.</div></div>`;
+      <div class="mut">يمكنك التقاط صورة أخرى لمن لم يظهر، وتظهر قائمة الحاضرين والغائبين بالأسفل تلقائيًا.</div></div>`;
     b.disabled=false; b.textContent="📸 التقاط صورة أخرى";
+    liveRefresh();
   }catch(e){ toast(m,"تعذّر التقاط الصورة: "+e.message,"bad"); if(b) b.disabled=false; }
 }
 async function markPicked(){const c=$("#pick").value; if(!c)return; await markManual(c,true);}
@@ -546,6 +551,63 @@ async function switchCam(){
     if(msg) toast(msg,"تعذّر التبديل: "+e.message,"bad");
   }
 }
+
+/* ================= التحديث التلقائي المباشر ================= */
+let liveBox=null, renderGen=0, liveBusy=false, liveAgain=false, liveSig=null, liveTick=0;
+// فحص خفيف: نجلب المفاتيح فقط (بدون الصور) لمعرفة هل أضيف أو حذف شيء
+async function liveKeys(){
+  const pre=["student:","teacher:","code:","perm:"];
+  if(page==="subjects" && subjIdx!==null){ const d=isStaff()?(window.curDate||today()):today(); pre.push(`att:${subjIdx}:${d}:`,`exc:${subjIdx}:${d}:`,`gphoto:${subjIdx}:${d}:`); }
+  const res=await Promise.all(pre.map(async p=> online ? await api("GET","?select=key&order=key&key=like."+encodeURIComponent(p+"*")) : (await kvList(p)).sort((a,b)=>a.key<b.key?-1:1)));
+  return res.flat().map(x=>x.key).join("|");
+}
+// يحدّث القوائم فقط دون إعادة تحميل الصفحة ودون إيقاف الكاميرا
+async function liveRefresh(){
+  if(!sess || !liveBox) return;
+  if(liveBusy){ liveAgain=true; return; }
+  const a=document.activeElement;
+  if(a && a.closest("#app") && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)){ liveSig=null; return; } // لا نقاطع الكتابة
+  if([...document.querySelectorAll('#app input[type="file"]')].some(f=>f.files.length)) return;
+  liveBusy=true;
+  const gen=renderGen;
+  try{
+    if(isTeacher()){
+      const t=await kvGet("teacher:"+sess.code);
+      if(!t){ await render(); return; }
+      const c=await kvGet("code:"+sess.code); t.subject=(c&&c.subject!=null)?c.subject:null;
+      if(t.subject!==(me&&me.subject)){ await render(); return; }
+      me=t;
+    }
+    const box=document.createElement("div");
+    const pg={owner:pgOwner,teachers:pgTeachers,students:pgStudents,subjects:pgSubjects}[page];
+    await pg(box);
+    if(gen!==renderGen) return; // تغيّرت الصفحة أثناء التحميل
+    const act=document.activeElement;
+    if(act && liveBox.contains(act) && /^(INPUT|SELECT|TEXTAREA)$/.test(act.tagName)){ liveSig=null; return; }
+    // نحتفظ بما كُتب في الحقول
+    const vals={}; liveBox.querySelectorAll("input[id]:not([type=file]),select[id]").forEach(e=>{ if(e.value!==e.defaultValue) vals[e.id]=e.value; });
+    const cam=[...liveBox.children].find(e=>e.querySelector("#cam"));
+    if(!cam) liveBox.replaceChildren(...box.children);
+    else{
+      const fresh=[...box.children], at=fresh.findIndex(e=>e.querySelector("#cam"));
+      if(at<0) return;
+      [...liveBox.children].forEach(e=>{ if(e!==cam) e.remove(); }); // بطاقة الكاميرا لا تُلمس
+      cam.before(...fresh.slice(0,at)); cam.after(...fresh.slice(at+1));
+    }
+    for(const id in vals){ const e=document.getElementById(id); if(e) e.value=vals[id]; }
+  }catch(e){ liveSig=null; }
+  finally{ liveBusy=false; if(liveAgain){ liveAgain=false; liveRefresh(); } }
+}
+setInterval(async()=>{
+  if(!sess || document.hidden) return;
+  try{
+    const sig=await liveKeys(); liveTick++;
+    // كل 30 ثانية تحديث كامل لالتقاط التعديلات (تثبيت وجه، صلاحيات، حظر)
+    if((liveSig!==null && sig!==liveSig) || liveSig===null || liveTick%10===0){ liveSig=sig; await liveRefresh(); }
+  }catch(e){}
+},3000);
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden) liveRefresh(); });
+window.addEventListener("storage",()=>liveRefresh()); // تبويب آخر في نفس المتصفح
 
 render();
 </script>
